@@ -57,6 +57,10 @@ router.get('/course', async (req: AuthRequest, res: Response) => {
 
 router.get('/enrollment', async (req: AuthRequest, res: Response) => {
   try {
+    // Tuition reports are cohort-based: select the exact batch represented by
+    // the chosen academic year, rather than an overlapping date range.
+    const academic = academicYearRange(req.query.year);
+    const selectedBatch = `${academic.startYear}-${academic.startYear + 2}`;
     const result = await query(`
       SELECT
         e.id AS enrollment_id,
@@ -79,9 +83,9 @@ router.get('/enrollment', async (req: AuthRequest, res: Response) => {
       LEFT JOIN courses c ON c.id=e.course_id
       LEFT JOIN course_categories cc ON cc.id=c.category_id
       LEFT JOIN batches b ON b.id=e.batch_id
-      WHERE COALESCE(e.enrolled_at::date, s.admission_date, s.created_at::date) BETWEEN $1::date AND $2::date
+      WHERE b.batch_name = $1
       ORDER BY e.enrolled_at DESC, e.id DESC
-    `, [academicYearRange(req.query.year).from, academicYearRange(req.query.year).to]);
+    `, [selectedBatch]);
     res.json({ success: true, data: result.rows });
   } catch (err) {
     console.error('GET /reports/enrollment error:', err);
