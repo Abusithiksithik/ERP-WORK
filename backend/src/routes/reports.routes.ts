@@ -57,10 +57,6 @@ router.get('/course', async (req: AuthRequest, res: Response) => {
 
 router.get('/enrollment', async (req: AuthRequest, res: Response) => {
   try {
-    // Tuition reports are cohort-based: select the exact batch represented by
-    // the chosen academic year, rather than an overlapping date range.
-    const academic = academicYearRange(req.query.year);
-    const selectedBatch = `${academic.startYear}-${academic.startYear + 2}`;
     const result = await query(`
       SELECT
         e.id AS enrollment_id,
@@ -83,9 +79,9 @@ router.get('/enrollment', async (req: AuthRequest, res: Response) => {
       LEFT JOIN courses c ON c.id=e.course_id
       LEFT JOIN course_categories cc ON cc.id=c.category_id
       LEFT JOIN batches b ON b.id=e.batch_id
-      WHERE b.batch_name = $1
+      WHERE COALESCE(e.enrolled_at::date, s.admission_date, s.created_at::date) BETWEEN $1::date AND $2::date
       ORDER BY e.enrolled_at DESC, e.id DESC
-    `, [selectedBatch]);
+    `, [academicYearRange(req.query.year).from, academicYearRange(req.query.year).to]);
     res.json({ success: true, data: result.rows });
   } catch (err) {
     console.error('GET /reports/enrollment error:', err);
@@ -129,7 +125,8 @@ router.get('/hostel', async (req: AuthRequest, res: Response) => {
         TO_CHAR(COALESCE(fp.end_date, $2::date), 'DD/MM/YYYY') AS period_to,
         COALESCE(fp.hostel_fee,0)::numeric AS hostel_fee,
         COALESCE(fp.mess_fee,0)::numeric AS mess_fee,
-        (COALESCE(fp.hostel_fee,0)+COALESCE(fp.mess_fee,0))::numeric AS total_fee,
+        COALESCE((SELECT SUM(GREATEST(COALESCE(fp_sum.hostel_fee,0)+COALESCE(fp_sum.mess_fee,0)-COALESCE(fp_sum.discount,0),0)) FROM hostel_fee_periods fp_sum WHERE fp_sum.hostel_record_id=hr.id AND fp_sum.start_date >= date_trunc('month',COALESCE(s.admission_date,s.created_at::date))::date AND fp_sum.start_date <= $2::date AND COALESCE(fp_sum.is_deleted,FALSE)=FALSE),0)::numeric AS total_fee,
+        (SELECT COUNT(*)::int FROM hostel_fee_periods fp_pending WHERE fp_pending.hostel_record_id=hr.id AND fp_pending.start_date <= $2::date AND COALESCE(fp_pending.is_deleted,FALSE)=FALSE AND GREATEST(COALESCE(fp_pending.hostel_fee,0)+COALESCE(fp_pending.mess_fee,0)-COALESCE(fp_pending.discount,0)-(SELECT COALESCE(SUM(hpp.amount),0) FROM hostel_payments hpp WHERE hpp.period_id=fp_pending.id OR (hpp.period_id IS NULL AND hpp.hostel_record_id=hr.id AND hpp.payment_date BETWEEN fp_pending.start_date AND fp_pending.end_date)),0)>0) AS months_pending,
         COALESCE(fp.discount,0)::numeric AS discount,
         -- Match Hostel Management: cumulative payments through the selected month.
         -- Period-linked payments count only when their fee period is due by this month;

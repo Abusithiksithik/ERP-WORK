@@ -8,7 +8,10 @@ router.use(authenticate);
 const dateValue = (value: unknown): string | null => {
   if (!value) return null;
   const s = String(value).trim();
-  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const [year, month, day] = s.split('-').map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day ? s : null;
 };
 
 const monthPeriod = (value: unknown): { from: string; to: string } | null => {
@@ -37,6 +40,40 @@ const monthDateRange = (year: number, month: number) => {
   return { from, to: `${year}-${String(month).padStart(2, '0')}-${String(last).padStart(2, '0')}` };
 };
 
+const ensureCurrentMonthScaffold = async (hostelRecordId?: number) => {
+  const now = new Date();
+  const range = monthDateRange(now.getFullYear(), now.getMonth() + 1);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    // Serialize scaffold creation only; concurrent page loads cannot create duplicate months.
+    await client.query('SELECT pg_advisory_xact_lock(812345678)');
+    await client.query(`
+      INSERT INTO hostel_fee_periods
+        (hostel_record_id, student_id, period_from, period_to, start_date, end_date, hostel_fee, mess_fee, discount, notes)
+      SELECT hr.id, hr.student_id, $1::date, $2::date, $1::date, $2::date, 0, 0, 0, NULL
+      FROM hostel_records hr
+      JOIN students s ON s.id=hr.student_id
+      WHERE ($3::integer IS NULL OR hr.id=$3)
+        AND LOWER(COALESCE(s.accommodation_type,''))='hostel'
+        AND LOWER(COALESCE(s.status,'')) <> 'discontinued'
+        AND COALESCE(s.admission_date,s.created_at::date) <= $2::date
+        AND EXISTS (
+          SELECT 1 FROM hostel_fee_schedules fs
+          WHERE fs.hostel_record_id=hr.id AND fs.deleted_at IS NULL
+            AND fs.start_date <= $2::date AND fs.end_date >= $1::date
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM hostel_fee_periods fp
+          WHERE fp.hostel_record_id=hr.id AND fp.start_date=$1::date
+        )
+    `, [range.from, range.to, hostelRecordId ?? null]);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally { client.release(); }
+};
 const ensurePeriod = async (
   hostelRecordId: number,
   studentId: number,
@@ -88,6 +125,10 @@ router.get('/', authorize('super_admin', 'admin', 'incharge'), async (req: AuthR
         AND NOT EXISTS (SELECT 1 FROM hostel_records hr WHERE hr.student_id = s.id)
       ON CONFLICT (student_id) DO NOTHING
     `);
+
+    // When a new calendar month starts, prepare only that month's zero-value
+    // row for students whose hostel schedule is active. No fee is raised here.
+    await ensureCurrentMonthScaffold();
 
     let q = `
       SELECT
@@ -273,10 +314,12 @@ router.get('/:id/history', authorize('super_admin', 'admin', 'incharge'), async 
 
     const scheduleResult = await query(
       `SELECT id, TO_CHAR(start_date, 'YYYY-MM-DD') AS start_date,
-              TO_CHAR(end_date, 'YYYY-MM-DD') AS end_date, TO_CHAR(created_at, 'YYYY-MM-DD') AS created_at
+              TO_CHAR(LEAST(end_date, (date_trunc('month', CURRENT_DATE) + INTERVAL '1 month - 1 day')::date), 'YYYY-MM-DD') AS end_date, TO_CHAR(created_at, 'YYYY-MM-DD') AS created_at
        FROM hostel_fee_schedules WHERE hostel_record_id=$1 AND deleted_at IS NULL
        ORDER BY created_at DESC LIMIT 1`, [id]
     );
+
+    await ensureCurrentMonthScaffold(id);
 
     const periodsResult = await query(
       `SELECT fp.id AS period_id,
@@ -294,6 +337,7 @@ router.get('/:id/history', authorize('super_admin', 'admin', 'incharge'), async 
        FROM hostel_fee_periods fp
        LEFT JOIN hostel_payments hp ON NOT fp.is_deleted AND (hp.period_id = fp.id OR (hp.period_id IS NULL AND hp.hostel_record_id=fp.hostel_record_id AND hp.payment_date BETWEEN fp.start_date AND fp.end_date))
        WHERE fp.hostel_record_id = $1
+         AND fp.start_date <= date_trunc('month', CURRENT_DATE)::date
        GROUP BY fp.id
        ORDER BY fp.start_date ASC, fp.id ASC`, [id]
     );
@@ -388,6 +432,51 @@ router.post('/:id/history/periods/:periodId/restore', authorize('super_admin', '
   }
 });
 
+// PUT /api/hostel/:id/monthly-bill — raise exactly one monthly hostel/mess bill.
+router.put('/:id/monthly-bill', authorize('super_admin', 'admin'), async (req: AuthRequest, res: Response) => {
+  const client = await pool.connect();
+  try {
+    const id = Number(req.params.id);
+    const month = String(req.body?.period_month || '');
+    const hostelFee = Number(req.body?.hostel_fee);
+    const messFee = Number(req.body?.mess_fee);
+    if (!Number.isInteger(id) || id <= 0 || !/^\d{4}-\d{2}$/.test(month) || !Number.isFinite(hostelFee) || !Number.isFinite(messFee) || hostelFee < 0 || messFee < 0 || hostelFee + messFee <= 0) {
+      res.status(400).json({ success: false, message: 'Choose a month and enter a valid Hostel Fee or Mess Fee greater than zero.' }); return;
+    }
+    const [yy, mm] = month.split('-').map(Number);
+    if (mm < 1 || mm > 12) { res.status(400).json({ success: false, message: 'Invalid billing month.' }); return; }
+    const from = `${month}-01`;
+    const last = new Date(yy, mm, 0).getDate();
+    const to = `${month}-${String(last).padStart(2, '0')}`;
+    const now = new Date();
+    const current = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    await client.query('BEGIN');
+    const student = await client.query(`SELECT hr.id, hr.student_id, COALESCE(s.admission_date,s.created_at::date) AS joining_date
+      FROM hostel_records hr JOIN students s ON s.id=hr.student_id
+      WHERE hr.id=$1 AND LOWER(COALESCE(s.accommodation_type,''))='hostel' AND LOWER(COALESCE(s.status,'')) <> 'discontinued' FOR UPDATE OF hr`, [id]);
+    if (!student.rows.length) { await client.query('ROLLBACK'); res.status(404).json({success:false,message:'Hostel student not found.'}); return; }
+    const joining = String(student.rows[0].joining_date).slice(0,7);
+    if (month < joining || month > current) { await client.query('ROLLBACK'); res.status(400).json({success:false,message:'Only joining month through current month can be billed.'}); return; }
+    const existing = await client.query(`SELECT id, hostel_fee, mess_fee FROM hostel_fee_periods
+      WHERE hostel_record_id=$1 AND start_date=$2::date AND COALESCE(is_deleted,FALSE)=FALSE ORDER BY id DESC LIMIT 1 FOR UPDATE`, [id, from]);
+    if (existing.rows.length) {
+      const prior = existing.rows[0];
+      const paid = await client.query('SELECT COALESCE(SUM(amount),0)::numeric AS amount FROM hostel_payments WHERE period_id=$1', [prior.id]);
+      if (Number(paid.rows[0]?.amount || 0) > 0) { await client.query('ROLLBACK'); res.status(409).json({success:false,message:'Payment already received for this month. Existing bill cannot be changed.'}); return; }
+      await client.query(`UPDATE hostel_fee_periods SET period_to=$1::date,end_date=$1::date,hostel_fee=$2,mess_fee=$3,discount=0,updated_at=NOW() WHERE id=$4`, [to, hostelFee, messFee, prior.id]);
+    } else {
+      await client.query(`INSERT INTO hostel_fee_periods(hostel_record_id,student_id,period_from,period_to,start_date,end_date,hostel_fee,mess_fee,discount,notes)
+        VALUES($1,$2,$3::date,$4::date,$3::date,$4::date,$5,$6,0,NULL)`, [id, student.rows[0].student_id, from, to, hostelFee, messFee]);
+    }
+    await client.query('COMMIT');
+    res.json({success:true,message:'Monthly bill raised successfully.'});
+  } catch (err) {
+    await client.query('ROLLBACK').catch(()=>undefined);
+    console.error('PUT monthly hostel bill error:', err);
+    res.status(500).json({success:false,message:'Failed to raise monthly bill.'});
+  } finally { client.release(); }
+});
+
 // GET /api/hostel/:id/payments — payment history, optionally for one period.
 router.get('/:id/payments', authorize('super_admin', 'admin', 'incharge'), async (req: AuthRequest, res: Response) => {
   try {
@@ -472,45 +561,12 @@ router.post('/:id/payments', authorize('super_admin', 'admin'), async (req: Auth
       // Lock the student's fee record so two concurrent payments cannot exceed the balance.
       await client.query('SELECT id FROM hostel_records WHERE id=$1 FOR UPDATE', [id]);
       const dueResult = await client.query(
-        `WITH selected_period AS (
-           SELECT start_date, end_date
-           FROM hostel_fee_periods
-           WHERE id = $2 AND hostel_record_id = $1 AND COALESCE(is_deleted,FALSE)=FALSE
-         ), billed AS (
-           SELECT COALESCE(SUM(GREATEST(
-             COALESCE(fp.hostel_fee, 0) + COALESCE(fp.mess_fee, 0) - COALESCE(fp.discount, 0), 0
-           )), 0)::numeric AS amount
-           FROM hostel_fee_periods fp
-           CROSS JOIN selected_period sp
-           WHERE fp.hostel_record_id = $1
-             AND COALESCE(fp.is_deleted,FALSE)=FALSE
-             AND fp.start_date <= sp.end_date
-         ), paid AS (
-           SELECT COALESCE(SUM(hp.amount), 0)::numeric AS amount
-           FROM hostel_payments hp
-           CROSS JOIN selected_period sp
-           WHERE hp.hostel_record_id = $1
-             AND (
-               (hp.period_id IS NOT NULL AND EXISTS (
-                 SELECT 1
-                 FROM hostel_fee_periods fp_paid
-                 WHERE fp_paid.id = hp.period_id
-                   AND fp_paid.hostel_record_id = $1
-                   AND fp_paid.start_date <= sp.end_date
-                   AND COALESCE(fp_paid.is_deleted,FALSE)=FALSE
-               ))
-               OR (hp.period_id IS NULL
-                   AND hp.payment_date <= sp.end_date
-                   AND hp.payment_date >= (
-                     SELECT COALESCE(MIN(fp_start.start_date), sp.start_date)
-                     FROM hostel_fee_periods fp_start
-                     WHERE fp_start.hostel_record_id = $1 AND COALESCE(fp_start.is_deleted,FALSE)=FALSE
-                   )
-                   AND NOT EXISTS (SELECT 1 FROM hostel_fee_periods fp_deleted WHERE fp_deleted.hostel_record_id=$1 AND fp_deleted.is_deleted=TRUE AND hp.payment_date BETWEEN fp_deleted.start_date AND fp_deleted.end_date))
-             )
-         )
-         SELECT billed.amount AS billed, paid.amount AS paid
-         FROM billed CROSS JOIN paid`,
+        `SELECT
+           GREATEST(COALESCE(fp.hostel_fee,0) + COALESCE(fp.mess_fee,0) - COALESCE(fp.discount,0),0)::numeric AS billed,
+           COALESCE((SELECT SUM(hp.amount) FROM hostel_payments hp
+             WHERE hp.hostel_record_id=$1 AND (hp.period_id=fp.id OR (hp.period_id IS NULL AND hp.payment_date BETWEEN fp.start_date AND fp.end_date))),0)::numeric AS paid
+         FROM hostel_fee_periods fp
+         WHERE fp.id=$2 AND fp.hostel_record_id=$1 AND COALESCE(fp.is_deleted,FALSE)=FALSE`,
         [id, selectedPeriodId]
       );
       const billedThroughSelected = Number(dueResult.rows[0]?.billed || 0);
@@ -547,22 +603,24 @@ router.post('/:id/payments', authorize('super_admin', 'admin'), async (req: Auth
 
   const updated = await query(
   `SELECT fp.id AS period_id,
-          fp.hostel_fee::numeric,
-          fp.mess_fee::numeric,
-          (fp.hostel_fee + fp.mess_fee)::numeric AS total_fee,
-          0::numeric AS discount,
+          COALESCE(fp.hostel_fee,0)::numeric AS hostel_fee,
+          COALESCE(fp.mess_fee,0)::numeric AS mess_fee,
+          (COALESCE(fp.hostel_fee,0) + COALESCE(fp.mess_fee,0))::numeric AS total_fee,
+          COALESCE(fp.discount,0)::numeric AS discount,
           COALESCE(
             (SELECT SUM(hp.amount)
              FROM hostel_payments hp
-             WHERE hp.period_id = fp.id),
+             WHERE hp.hostel_record_id=fp.hostel_record_id
+               AND (hp.period_id=fp.id OR (hp.period_id IS NULL AND hp.payment_date BETWEEN fp.start_date AND fp.end_date))),
             0
           )::numeric AS paid_amount,
           GREATEST(
-            fp.hostel_fee + fp.mess_fee
+            COALESCE(fp.hostel_fee,0) + COALESCE(fp.mess_fee,0) - COALESCE(fp.discount,0)
             - COALESCE(
                 (SELECT SUM(hp.amount)
                  FROM hostel_payments hp
-                 WHERE hp.period_id = fp.id),
+                 WHERE hp.hostel_record_id=fp.hostel_record_id
+                   AND (hp.period_id=fp.id OR (hp.period_id IS NULL AND hp.payment_date BETWEEN fp.start_date AND fp.end_date))),
                 0
               ),
             0
@@ -699,11 +757,16 @@ router.put('/:id', authorize('super_admin', 'admin'), async (req: AuthRequest, r
   const client = await pool.connect();
   try {
     const id = parseInt(req.params.id, 10);
-    const hf = Number(req.body?.hostel_fee);
-    const mf = Number(req.body?.mess_fee);
+    // A hostel schedule is only a month scaffold. Actual charges are raised
+    // separately for each month from Billing; never pre-charge future months.
+    const hf = 0;
+    const mf = 0;
     const from = dateValue(req.body?.period_from);
-    const to = dateValue(req.body?.period_to);
-    const notes = req.body?.notes ? String(req.body.notes) : null;
+    const now = new Date();
+    const currentMonthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+    const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    const to = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, '0')}-01`;
+    const notes = null;
 
     if (!Number.isInteger(id) || id <= 0 || !Number.isFinite(hf) || hf < 0 || !Number.isFinite(mf) || mf < 0) {
       res.status(400).json({ success: false, message: 'Valid hostel and mess fees are required' });
@@ -717,7 +780,7 @@ router.put('/:id', authorize('super_admin', 'admin'), async (req: AuthRequest, r
     await client.query('BEGIN');
     const studentResult = await client.query(
       `SELECT hr.id AS hostel_record_id, hr.student_id, hr.notes,
-              COALESCE(s.admission_date, s.created_at::date) AS joining_date,
+              TO_CHAR(COALESCE(s.admission_date, s.created_at::date), 'YYYY-MM-DD') AS joining_date,
               c.duration AS course_duration
        FROM hostel_records hr
        JOIN students s ON s.id=hr.student_id
@@ -843,17 +906,22 @@ router.put('/:id', authorize('super_admin', 'admin'), async (req: AuthRequest, r
       periodsUpdated++;
     }
 
-    await client.query(
-      `INSERT INTO hostel_fee_revisions
-         (hostel_record_id, student_id, effective_from, effective_to, previous_hostel_fee, previous_mess_fee, new_hostel_fee, new_mess_fee, changed_by, notes)
-       VALUES ($1,$2,$3::date,$4::date,NULL,NULL,$5,$6,$7,$8)`,
-      [id, student.student_id, `${from.slice(0, 7)}-01`, monthDateRange(Math.floor(endIndex / 12), (endIndex % 12) + 1).to, hf, mf, req.user!.id, notes]
-    );
+    // A zero-value schedule is not a fee-rate change; keep the revision log
+    // reserved for actual rate updates.
+    if (hf + mf > 0) {
+      await client.query(
+        `INSERT INTO hostel_fee_revisions
+           (hostel_record_id, student_id, effective_from, effective_to, previous_hostel_fee, previous_mess_fee, new_hostel_fee, new_mess_fee, changed_by, notes)
+         VALUES ($1,$2,$3::date,$4::date,NULL,NULL,$5,$6,$7,$8)`,
+        [id, student.student_id, `${from.slice(0, 7)}-01`, monthDateRange(Math.floor(endIndex / 12), (endIndex % 12) + 1).to, hf, mf, req.user!.id, notes]
+      );
+    }
 
+    const courseEndDate = monthDateRange(Math.floor(courseEndIndex / 12), (courseEndIndex % 12) + 1).to;
     await client.query(
       `INSERT INTO hostel_fee_schedules (hostel_record_id, start_date, end_date, created_by)
        VALUES ($1,$2::date,$3::date,$4)`,
-      [id, `${from.slice(0, 7)}-01`, monthDateRange(Math.floor(endIndex / 12), (endIndex % 12) + 1).to, req.user!.id]
+      [id, `${from.slice(0, 7)}-01`, courseEndDate, req.user!.id]
     );
     // Keep legacy values in sync for older screens; monthly periods remain the financial source of truth.
     await client.query(`UPDATE hostel_records SET hostel_fee=$1, mess_fee=$2, notes=COALESCE($3,notes) WHERE id=$4`, [hf, mf, notes, id]);

@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { FiSearch, FiPrinter, FiCreditCard, FiRefreshCw, FiArrowLeft } from 'react-icons/fi';
 import { toast } from 'react-toastify';
 import api from '../../api/axios';
@@ -9,9 +9,27 @@ const money = (v: unknown) => `₹${Number(v || 0).toLocaleString('en-IN', { min
 const today = () => new Date().toISOString().slice(0, 10);
 const html = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const methodLabel = (m: AnyRow) => m.method_type === 'bank' ? `Bank${m.bank_name ? ` - ${m.bank_name}` : ''}` : m.method_type === 'upi' ? `UPI${m.upi_id ? ` - ${m.upi_id}` : ''}` : 'Cash';
+const studentYearLabel = (s: AnyRow) => {
+  const direct = s.academic_year_label || s.year_label || s.year_name || s.year || s.course_year;
+  if (direct && /(?:1st|2nd|3rd|\d+(?:th|st|nd|rd))\s*year/i.test(String(direct))) return String(direct);
+  if (direct && /^\d+$/.test(String(direct))) {
+    const n = Number(direct);
+    return `${n}${n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th'} Year`;
+  }
+  const batch = String(s.batch_name || '').match(/(20\d{2})\s*[-–/]\s*(20\d{2})/);
+  if (batch) {
+    const now = new Date();
+    const academicStart = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+    const year = academicStart - Number(batch[1]) + 1;
+    if (year > 0) return `${year}${year === 1 ? 'st' : year === 2 ? 'nd' : year === 3 ? 'rd' : 'th'} Year`;
+  }
+  return direct ? String(direct) : '-';
+};
 
 const PaymentReceipt: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const preselected = useRef(false);
   const [students, setStudents] = useState<AnyRow[]>([]);
   const [search, setSearch] = useState('');
   const [student, setStudent] = useState<AnyRow | null>(null);
@@ -87,6 +105,19 @@ const PaymentReceipt: React.FC = () => {
     finally { setDetailLoading(false); }
   }, []);
 
+  useEffect(() => {
+    if (loading || !students.length || preselected.current) return;
+    const studentId = searchParams.get('student_id');
+    if (!studentId) return;
+    const target = students.find((item: AnyRow) => Number(item.id) === Number(studentId));
+    if (!target) return;
+    preselected.current = true;
+    void loadStudent(target).then(() => {
+      setCategory(searchParams.get('category') === 'hostel' ? 'hostel' : 'tuition');
+      setPeriodId(searchParams.get('period_id') || '');
+    });
+  }, [loading, students, searchParams, loadStudent]);
+
   const tuitionTotal = useMemo(() => enrollments.reduce((sum, e) => sum + Math.max(0, Number(e.total_fee || 0) - Number(e.discount || 0)), 0), [enrollments]);
   const tuitionPaid = useMemo(() => enrollments.reduce((sum, e) => sum + Number(e.amount_paid || 0), 0), [enrollments]);
   const tuitionPending = Math.max(0, tuitionTotal - tuitionPaid);
@@ -101,7 +132,7 @@ const PaymentReceipt: React.FC = () => {
 
   const periods = (hostelHistory?.periods || []).filter((p: AnyRow) => !p.is_deleted);
   const selectedPeriod = periods.find((p: AnyRow) => String(p.period_id) === periodId) || periods.find((p: AnyRow) => Number(p.pending_balance) > 0) || periods[0];
-  const hostelSelectedDue = selectedPeriod ? periods.filter((p: AnyRow) => String(p.period_from) <= String(selectedPeriod.period_from)).reduce((sum: number, p: AnyRow) => sum + Number(p.pending_balance || 0), 0) : 0;
+  const hostelSelectedDue = selectedPeriod ? Math.max(0, Number(selectedPeriod.pending_balance || 0)) : 0;
   const due = category === 'tuition' ? selectedTuitionPending : category === 'hostel' ? hostelSelectedDue : examPending;
   const paymentMethods = methods;
 
@@ -131,8 +162,27 @@ const PaymentReceipt: React.FC = () => {
       const saved = response.data.data || {};
       const paymentId = saved.payment_id || saved.id;
       if (!paymentId) throw new Error('Payment was saved but the server did not return its payment ID. Please check payment history before retrying.');
-      const prefix = category === 'tuition' ? 'TU' : category === 'hostel' ? 'HO' : 'EX';
-      const receipt = { receiptNo: `NH-${prefix}-${form.paymentDate.replace(/-/g, '')}-${String(paymentId).padStart(6, '0')}`, student, category, amount, paymentDate: form.paymentDate, method: methodLabel(method), reference: form.reference, notes: form.notes, savedId: paymentId, totalPaid: (category === 'tuition' ? tuitionPaid : category === 'hostel' ? hostelPaid : examPaid) + amount, pending: Math.max(0, due - amount) };
+      const prefix = category === 'tuition' ? 'TU' : category === 'hostel' ? 'HB' : 'EX';
+      const hostelPeriodPaid = Number(saved.paid_amount ?? (Number(selectedPeriod?.paid_amount || 0) + amount));
+      const hostelPeriodPending = Number(saved.pending_balance ?? Math.max(0, due - amount));
+      const hostelTotalOutstanding = Math.max(0,
+        Number(hostelHistory?.summary?.total_pending || 0)
+        - Number(selectedPeriod?.pending_balance || 0)
+        + hostelPeriodPending
+      );
+      const receipt = {
+        receiptNo: `NH-${prefix}-${form.paymentDate.replace(/-/g, '')}-${String(paymentId).padStart(6, '0')}`,
+        student, category, amount, paymentDate: form.paymentDate, method: methodLabel(method),
+        reference: form.reference, notes: form.notes, savedId: paymentId,
+        totalPaid: category === 'hostel' ? hostelPeriodPaid : (category === 'tuition' ? tuitionPaid : examPaid) + amount,
+        pending: category === 'hostel' ? hostelPeriodPending : Math.max(0, due - amount),
+        hostelFee: Number(selectedPeriod?.hostel_fee || 0),
+        messFee: Number(selectedPeriod?.mess_fee || 0),
+        billAmount: Math.max(0, Number(selectedPeriod?.total_fee || 0) - Number(selectedPeriod?.discount || 0)),
+        billMonth: selectedPeriod?.period_from || '',
+        studentYear: studentYearLabel(student),
+        totalOutstanding: hostelTotalOutstanding,
+      };
       setLastReceipt(receipt);
       toast.success('Payment recorded successfully');
       setForm(f => ({ ...f, amount: '', reference: '', notes: '' }));
@@ -146,6 +196,69 @@ const PaymentReceipt: React.FC = () => {
   const printReceipt = (r: AnyRow, existingWindow?: Window | null) => {
     const w = existingWindow || window.open('', '_blank', 'width=420,height=760');
     if (!w) { toast.info('Allow pop-ups to print the receipt.'); return; }
+    if (r.category === 'hostel') {
+      const monthDate = String(r.billMonth || '');
+      const billMonth = monthDate && /^\d{4}-\d{2}/.test(monthDate)
+        ? new Date(`${monthDate.slice(0, 7)}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
+        : (monthDate || '-');
+      const qrPayload = JSON.stringify({
+        billNo: r.receiptNo,
+        billDate: r.paymentDate,
+        registrationNo: r.student?.student_id || r.student?.student_code || '-',
+        studentName: r.student?.full_name || '-',
+        feeCategory: 'Hostel / Mess Fee',
+        amountPaidThisBill: Number(r.amount || 0),
+        totalPaidAfterThisBill: Number(r.totalPaid || 0),
+        pendingAfterThisBill: Number(r.pending || 0),
+        paymentMethod: r.method || '-',
+        transactionReference: r.reference || '-',
+      }).replace(/</g, '\\u003c');
+      const qrPayloadScript = JSON.stringify(qrPayload).replace(/</g, '\\u003c');
+      w.document.open();
+      w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${html(r.receiptNo)}</title>
+        <style>
+          @page{size:80mm auto;margin:3mm}
+          *{box-sizing:border-box}
+          html,body{width:74mm;margin:0;padding:0;background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif}
+          body{font-size:11px;line-height:1.4}
+          .receipt{width:72mm;margin:0 auto;padding:1mm 0 3mm}
+          .brand{text-align:center;font-size:17px;line-height:1.2;font-weight:800;letter-spacing:.45px;margin:1mm 0 2mm}
+          .subtitle{text-align:center;font-size:12px;font-weight:700;letter-spacing:.3px;margin-bottom:4mm}
+          .rule{border-top:1px dashed #000;margin:2.5mm 0}
+          .line{display:flex;gap:2mm;align-items:flex-start;margin:2mm 0}
+          .label{width:25mm;flex:0 0 25mm}
+          .value{flex:1;overflow-wrap:anywhere;font-weight:700}
+          .amount{font-size:15px;font-weight:800}
+          .qr-wrap{text-align:center;margin:4mm auto 2mm;min-height:4mm}
+          #payment-qr{display:flex;justify-content:center;align-items:center;min-height:34mm;margin:0 auto 2mm}
+          #payment-qr img,#payment-qr canvas{width:31mm!important;height:31mm!important}
+          .qr-note{font-size:9px;text-align:center}
+          .footer{text-align:center;margin-top:4mm;font-size:10px;line-height:1.7}
+          @media screen{body{margin:10px auto}.receipt{border:1px solid #ddd;padding:4mm}}
+        </style></head><body><main class="receipt">
+          <div class="brand">NALAM HEALTH CARE</div>
+          <div class="subtitle">PAYMENT RECEIPT</div><div class="rule"></div>
+          <div class="line"><span class="label">Bill No.</span><b class="value">${html(r.receiptNo)}</b></div>
+          <div class="line"><span class="label">Bill Date</span><b class="value">${html(String(r.paymentDate || '').slice(0,10))}</b></div>
+          <div class="line"><span class="label">Reg. No.</span><b class="value">${html(r.student?.student_id || r.student?.student_code || '-')}</b></div>
+          <div class="line"><span class="label">Student Name</span><b class="value">${html(r.student?.full_name || '-')}</b></div>
+          <div class="line"><span class="label">Fee Type</span><b class="value">Hostel / Mess Fee</b></div>
+          <div class="line"><span class="label">Payment Mode</span><b class="value">${html(r.method || '-')}</b></div>
+          <div class="line"><span class="label">Reference</span><b class="value">${html(r.reference || '-')}</b></div>
+          <div class="line"><span class="label">Bill Month</span><b class="value">${html(billMonth)}</b></div>
+          <div class="rule"></div>
+          <div class="line"><span class="label">Hostel Fee</span><b class="value">${money(r.hostelFee)}</b></div>
+          <div class="line"><span class="label">Mess Fee</span><b class="value">${money(r.messFee)}</b></div>
+          <div class="line" style="margin-top:3mm"><span class="label">Bill Amt.</span><b class="value amount">${money(r.billAmount)}</b></div>
+          <div class="line"><span class="label">Total Paid</span><b class="value">${money(r.totalPaid)}</b></div>
+          <div class="line"><span class="label">Balance Due</span><b class="value">${money(r.pending)}</b></div>
+          <div class="qr-wrap"><div id="payment-qr"></div><div class="qr-note">Scan QR to view payment details</div></div>
+          <div class="rule"></div>
+          <div class="footer">Computer generated receipt<br>Thank you</div>
+        </main><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><script>window.onload=function(){var qrText=${qrPayloadScript};if(window.QRCode){new QRCode(document.getElementById('payment-qr'),{text:qrText,width:160,height:160,correctLevel:QRCode.CorrectLevel.M});}setTimeout(function(){window.print();},900);};</script></body></html>`);
+      w.document.close();
+      return;
+    }
     w.document.open();
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${html(r.receiptNo)}</title>
       <style>
@@ -221,9 +334,23 @@ const PaymentReceipt: React.FC = () => {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))', gap: 12, marginBottom: 16 }}>{[{ title: 'Tuition / Book Fees', total: tuitionTotal, paid: tuitionPaid, pending: tuitionPending }, { title: 'Hostel Fees', total: hostelTotal, paid: hostelPaid, pending: hostelPending }, { title: 'Exam Fees', total: examTotal, paid: examPaid, pending: examPending }].map(x => <div className="card" key={x.title} style={{ padding: 15 }}><b>{x.title}</b><div style={{ marginTop: 12, fontSize: 13, color: 'var(--text-muted)' }}>Total: {money(x.total)}</div><div style={{ fontSize: 13, color: '#16a34a' }}>Paid: {money(x.paid)}</div><div style={{ fontSize: 13, color: '#dc2626', fontWeight: 700 }}>Pending: {money(x.pending)}</div></div>)}</div>
         <div className="card" style={{ padding: 18, marginBottom: 16 }}><h3 style={{ marginTop: 0 }}>Hostel month-wise details</h3>{hostelHistory ? <><div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginBottom: 10, fontSize: 13 }}><span>Total: <b>{money(hostelTotal)}</b></span><span>Paid: <b style={{ color: '#16a34a' }}>{money(hostelPaid)}</b></span><span>Pending: <b style={{ color: '#dc2626' }}>{money(hostelPending)}</b></span></div><div className="table-container"><table><thead><tr><th>Month / Period</th><th>Hostel + Mess</th><th>Paid</th><th>Pending</th></tr></thead><tbody>{periods.map((p: AnyRow) => <tr key={p.period_id}><td>{p.period_from} to {p.period_to}</td><td>{money(Number(p.total_fee || 0) - Number(p.discount || 0))}</td><td>{money(p.paid_amount)}</td><td>{money(p.pending_balance)}</td></tr>)}</tbody></table></div></> : <p style={{ color: 'var(--text-muted)' }}>No hostel fee record for this student.</p>}</div>
         <div className="card" style={{ padding: 18, marginBottom: 16 }}><h3 style={{ marginTop: 0 }}>Collect Payment</h3><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>{([['tuition','Tuition / Book'],['hostel','Hostel'],['exam','Exam']] as const).map(([v,label]) => <button key={v} className={`btn ${category === v ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { setCategory(v); setForm(f => ({ ...f, amount: '' })); }}>{label}</button>)}</div><div style={{ marginBottom: 12, fontWeight: 700 }}>Pending Balance: <span style={{ color: due > 0 ? '#dc2626' : '#16a34a' }}>{money(due)}</span></div>
-          <form onSubmit={submitPayment}>{category === 'tuition' && enrollments.length > 0 && <div className="form-group"><label className="form-label">Course / Enrollment *</label><select className="form-control" value={selectedEnrollmentId} onChange={e => setSelectedEnrollmentId(e.target.value)}>{enrollments.map(en => <option key={en.id} value={en.id} disabled={en.status !== 'approved'}>{en.course_name || 'Course'} · {en.status} · Pending {money(en.balance_amount)}</option>)}</select></div>}<div className="form-grid"><div className="form-group"><label className="form-label">Amount *</label><input className="form-control" type="number" min="0.01" step="0.01" max={due} value={form.amount} onChange={e => setForm(f => ({ ...f, amount: e.target.value }))} placeholder="Enter partial/full amount" required disabled={due <= 0} /></div><div className="form-group"><label className="form-label">Payment Method *</label><select className="form-control" value={form.methodId} onChange={e => setForm(f => ({ ...f, methodId: e.target.value }))} required><option value="">Select method</option>{methods.map(m => <option key={m.id} value={m.id}>{methodLabel(m)}</option>)}</select></div><div className="form-group"><label className="form-label">Payment Date *</label><input className="form-control" type="date" value={form.paymentDate} onChange={e => setForm(f => ({ ...f, paymentDate: e.target.value }))} required /></div><div className="form-group"><label className="form-label">Transaction / Reference No.</label><input className="form-control" value={form.reference} onChange={e => setForm(f => ({ ...f, reference: e.target.value }))} /></div></div>{category === 'hostel' && periods.length > 0 && <div className="form-group"><label className="form-label">Hostel Fee Month *</label><select className="form-control" value={periodId || String(selectedPeriod?.period_id || '')} onChange={e => setPeriodId(e.target.value)}>{periods.map((p: AnyRow) => <option key={p.period_id} value={p.period_id}>{p.period_from} – {p.period_to} · Pending {money(p.pending_balance)}</option>)}</select></div>}<div className="form-group"><label className="form-label">Notes</label><textarea className="form-control" rows={2} value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} /></div><button className="btn btn-primary" type="submit" disabled={saving || due <= 0 || !methods.length}><FiCreditCard /> {saving ? 'Saving...' : 'Collect Payment & Print Receipt'}</button>{!methods.length && <p style={{ color: '#dc2626' }}>No enabled payment methods. Add one under Settings → Payment Methods.</p>}</form>
+          <form onSubmit={submitPayment}>{category === 'tuition' && enrollments.length > 0 && <div className="form-group"><label className="form-label">Course / Enrollment *</label><select className="form-control" value={selectedEnrollmentId} onChange={e => setSelectedEnrollmentId(e.target.value)}>{enrollments.map(en => <option key={en.id} value={en.id} disabled={en.status !== 'approved'}>{en.course_name || 'Course'} · {en.status} · Pending {money(en.balance_amount)}</option>)}</select></div>}<div className="form-grid"><div className="form-group"><label className="form-label">Amount *</label><input className="form-control" type="number" min="0.01" step="0.01" max={due} value={form.amount} onChange={e => setForm(f => ({ ...f, amount: e.target.value }))} placeholder="Enter partial/full amount" required disabled={due <= 0} /></div><div className="form-group"><label className="form-label">Payment Method *</label><select className="form-control" value={form.methodId} onChange={e => setForm(f => ({ ...f, methodId: e.target.value }))} required><option value="">Select method</option>{methods.map(m => <option key={m.id} value={m.id}>{methodLabel(m)}</option>)}</select></div><div className="form-group"><label className="form-label">Payment Date *</label><input className="form-control" type="date" value={form.paymentDate} onChange={e => setForm(f => ({ ...f, paymentDate: e.target.value }))} required /></div><div className="form-group"><label className="form-label">Transaction / Reference No.</label><input className="form-control" value={form.reference} onChange={e => setForm(f => ({ ...f, reference: e.target.value }))} /></div></div>{category === 'hostel' && periods.length > 0 && <div className="form-group"><label className="form-label">Hostel Fee Month *</label><select className="form-control" value={periodId || String(selectedPeriod?.period_id || '')} onChange={e => setPeriodId(e.target.value)}>{periods.map((p: AnyRow) => <option key={p.period_id} value={p.period_id} disabled={Number(p.pending_balance || 0) <= 0}>{p.period_from} – {p.period_to} · Pending {money(p.pending_balance)}</option>)}</select></div>}<div className="form-group"><label className="form-label">Notes</label><textarea className="form-control" rows={2} value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} /></div><button className="btn btn-primary" type="submit" disabled={saving || due <= 0 || !methods.length}><FiCreditCard /> {saving ? 'Saving...' : 'Collect Payment & Print Receipt'}</button>{!methods.length && <p style={{ color: '#dc2626' }}>No enabled payment methods. Add one under Settings → Payment Methods.</p>}</form>
         </div>
-        <div className="card" style={{ padding: 18 }}><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}><div><h3 style={{ margin: 0 }}>Payment History – {category === 'tuition' ? 'Tuition / Book' : category === 'hostel' ? 'Hostel' : 'Exam'}</h3><small style={{ color: 'var(--text-muted)' }}>Audit trail of every recorded payment for this fee category.</small></div>{lastReceipt && <button className="btn btn-secondary btn-sm" onClick={() => printReceipt(lastReceipt)}><FiPrinter /> Reprint Receipt</button>}</div><div className="table-container" style={{ marginTop: 12 }}><table><thead><tr><th>Date</th><th>Amount</th><th>Method</th><th>Reference</th><th>Recorded By</th><th>Print</th></tr></thead><tbody>{history.map((p: AnyRow) => <tr key={p.id}><td>{String(p.payment_date || '').slice(0,10)}</td><td>{money(p.amount)}</td><td>{p.method_type || p.payment_method || '-'}</td><td>{p.transaction_reference || p.reference || '-'}</td><td>{p.recorded_by_name || '-'}</td><td><button className="btn btn-secondary btn-sm" onClick={() => printReceipt({ receiptNo: `NH-${category === 'tuition' ? 'TU' : category === 'hostel' ? 'HO' : 'EX'}-${String(p.payment_date || '').slice(0,10).replace(/-/g, '')}-${String(p.id).padStart(6, '0')}`, student, category, amount: p.amount, totalPaid: category === 'tuition' ? tuitionPaid : category === 'hostel' ? hostelPaid : examPaid, pending: category === 'tuition' ? tuitionPending : category === 'hostel' ? hostelPending : examPending, paymentDate: p.payment_date, method: p.method_type || p.payment_method || '-', reference: p.transaction_reference || p.reference, notes: p.notes })}><FiPrinter /> Print</button></td></tr>)}{!history.length && <tr><td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No payment history</td></tr>}</tbody></table></div></div>
+        <div className="card" style={{ padding: 18 }}><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}><div><h3 style={{ margin: 0 }}>Payment History – {category === 'tuition' ? 'Tuition / Book' : category === 'hostel' ? 'Hostel' : 'Exam'}</h3><small style={{ color: 'var(--text-muted)' }}>Audit trail of every recorded payment for this fee category.</small></div>{lastReceipt && <button className="btn btn-secondary btn-sm" onClick={() => printReceipt(lastReceipt)}><FiPrinter /> Reprint Receipt</button>}</div><div className="table-container" style={{ marginTop: 12 }}><table><thead><tr><th>Date</th><th>Amount</th><th>Method</th><th>Reference</th><th>Recorded By</th><th>Print</th></tr></thead><tbody>{history.map((p: AnyRow) => <tr key={p.id}><td>{String(p.payment_date || '').slice(0,10)}</td><td>{money(p.amount)}</td><td>{p.method_type || p.payment_method || '-'}</td><td>{p.transaction_reference || p.reference || '-'}</td><td>{p.recorded_by_name || '-'}</td><td><button className="btn btn-secondary btn-sm" onClick={() => {
+                const paymentPeriod = category === 'hostel' ? periods.find((item: AnyRow) => String(item.period_id) === String(p.period_id)) : null;
+                printReceipt({
+                  receiptNo: `NH-${category === 'tuition' ? 'TU' : category === 'hostel' ? 'HB' : 'EX'}-${String(p.payment_date || '').slice(0,10).replace(/-/g, '')}-${String(p.id).padStart(6, '0')}`,
+                  student, category, amount: p.amount,
+                  totalPaid: category === 'tuition' ? tuitionPaid : category === 'hostel' ? Number(paymentPeriod?.paid_amount || 0) : examPaid,
+                  pending: category === 'tuition' ? tuitionPending : category === 'hostel' ? Number(paymentPeriod?.pending_balance || 0) : examPending,
+                  paymentDate: p.payment_date, method: p.method_type || p.payment_method || '-', reference: p.transaction_reference || p.reference, notes: p.notes,
+                  hostelFee: Number(paymentPeriod?.hostel_fee || 0), messFee: Number(paymentPeriod?.mess_fee || 0),
+                  billAmount: Math.max(0, Number(paymentPeriod?.total_fee || 0) - Number(paymentPeriod?.discount || 0)),
+                  billMonth: paymentPeriod?.period_from || p.period_from || '',
+                  studentYear: studentYearLabel(student),
+                  totalOutstanding: hostelPending,
+                });
+              }}><FiPrinter /> Print</button></td></tr>)}{!history.length && <tr><td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No payment history</td></tr>}</tbody></table></div></div>
       </>}
     </>}
   </div>;
