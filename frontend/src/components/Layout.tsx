@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -11,7 +11,11 @@ const Layout: React.FC = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => (typeof window === 'undefined' ? true : window.innerWidth > 768));
+  // Mobile only: close the slide-in sidebar after navigating to another page
+  useEffect(() => {
+    if (window.innerWidth <= 768) setSidebarOpen(false);
+  }, [location.pathname]);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const settingsSubPaths = ['/courses', '/batches', '/payment-methods', '/admission-sources', '/senior-staff', '/reports', '/users'];
   const isOnSettingsRoute = settingsSubPaths.some(p => location.pathname.startsWith(p));
@@ -245,6 +249,8 @@ const Layout: React.FC = () => {
           </button>
         </div>
       </aside>
+
+      {sidebarOpen && <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
 
       {/* ── Main content ────────────────────────────── */}
       <div className={`main-content ${sidebarOpen ? '' : 'expanded'}`}>

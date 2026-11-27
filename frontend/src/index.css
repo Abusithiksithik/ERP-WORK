@@ -1137,3 +1137,43 @@ table.exam-report-table td.total-cell.balance.due { color:var(--red); }
   .hostel-report-data-table .fee-value, .hostel-report-data-table .paid-value, .hostel-report-data-table .balance-value { color:#1f2937 !important; }
   .hostel-report-page .hostel-report-period, .hostel-report-page .hostel-report-section-title { color:#1f2937 !important; }
 }
+
+
+/* ══════════════════════════════════════════════════════════
+   MOBILE-ONLY RESPONSIVE FIXES (<= 768px). Desktop unchanged.
+   ══════════════════════════════════════════════════════════ */
+.sidebar-backdrop { display: none; }
+@media (max-width: 768px) {
+  /* Sidebar: full-height slide-in drawer above content, with dim backdrop */
+  .sidebar, .sidebar.collapsed { width: min(280px, 82vw); height: 100dvh; z-index: 300; transition: transform 0.25s ease; }
+  .sidebar.open { box-shadow: 8px 0 32px rgba(0,0,0,0.5); }
+  .sidebar-backdrop { display: block; position: fixed; inset: 0; background: rgba(2,6,23,0.6); z-index: 250; }
+  .main-content, .main-content.expanded { margin-left: 0 !important; min-width: 0; width: 100%; }
+
+  /* Topbar: keep compact so user + logout fit */
+  .topbar { padding: 0 12px; gap: 8px; }
+  .topbar-right { gap: 8px; min-width: 0; }
+  .topbar-user > div:last-child { max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Page spacing */
+  .page-content { padding: 12px; }
+  .page-header { margin-bottom: 16px; gap: 10px; }
+  .page-title { font-size: 20px; }
+  .card { padding: 14px; }
+
+  /* Tables: keep natural column width and scroll sideways instead of squeezing/wrapping */
+  .table-container { -webkit-overflow-scrolling: touch; max-width: 100%; }
+  .table-container > table { width: 100%; min-width: max-content; }
+  .table-container th, .table-container td { white-space: nowrap; padding: 10px 12px; }
+  .table-container td .table-actions, .table-container td > div[style*="flex"] { flex-wrap: nowrap; }
+
+  /* Bigger touch targets for row action icons */
+  .action-btn { min-width: 34px; min-height: 34px; justify-content: center; flex-shrink: 0; }
+
+  /* Search/filter rows stack neatly */
+  .search-bar { flex-wrap: wrap; }
+  .search-bar > * { min-width: 0; }
+
+  /* Modals fit the screen */
+  .modal { max-width: calc(100vw - 24px) !important; max-height: 92dvh; overflow-y: auto; }
+}
