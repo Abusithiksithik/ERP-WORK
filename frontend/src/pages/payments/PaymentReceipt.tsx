@@ -284,7 +284,6 @@ const PaymentReceipt: React.FC = () => {
         </main><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><script>window.onload=function(){var qrText=${qrPayloadScript};if(window.QRCode){new QRCode(document.getElementById('payment-qr'),{text:qrText,width:160,height:160,correctLevel:QRCode.CorrectLevel.M});}setTimeout(function(){window.print();},900);};</script></body></html>`);
       w.document.close();
       return;
-    }
     w.document.open();
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${html(r.receiptNo)}</title>
       <style>
