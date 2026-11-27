@@ -201,20 +201,46 @@ const PaymentReceipt: React.FC = () => {
       const billMonth = monthDate && /^\d{4}-\d{2}/.test(monthDate)
         ? new Date(`${monthDate.slice(0, 7)}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
         : (monthDate || '-');
-      const qrPayload = JSON.stringify({
-        billNo: r.receiptNo,
-        billDate: r.paymentDate,
-        registrationNo: r.student?.student_id || r.student?.student_code || '-',
-        studentName: r.student?.full_name || '-',
-        feeCategory: 'Hostel / Mess Fee',
-        amountPaidThisBill: Number(r.amount || 0),
-        totalPaidAfterThisBill: Number(r.totalPaid || 0),
-        pendingAfterThisBill: Number(r.pending || 0),
-        paymentMethod: r.method || '-',
-        transactionReference: r.reference || '-',
-      }).replace(/</g, '\\u003c');
-      const qrPayloadScript = JSON.stringify(qrPayload).replace(/</g, '\\u003c');
       w.document.open();
+      w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${html(r.receiptNo)}</title>
+        <style>
+          @page { size: 80mm auto; margin: 3mm; }
+          * { box-sizing: border-box; }
+          html, body { width: 74mm; margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; }
+          body { font-size: 11px; line-height: 1.35; }
+          .receipt { width: 72mm; margin: 0 auto; padding: 1mm 0 2mm; break-inside: avoid; page-break-inside: avoid; }
+          .subtitle { text-align: center; font-size: 13px; font-weight: 700; letter-spacing: .35px; margin: 1mm 0 3mm; }
+          .rule { border-top: 1px dashed #000; margin: 2.2mm 0; }
+          .line { display: flex; gap: 2mm; align-items: flex-start; margin: 1.7mm 0; break-inside: avoid; page-break-inside: avoid; }
+          .label { width: 25mm; flex: 0 0 25mm; }
+          .value { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 700; text-align: left; }
+          .amount { font-size: 15px; font-weight: 800; }
+          .footer { text-align: center; margin-top: 3mm; font-size: 9px; line-height: 1.6; }
+          @media screen { body { margin: 10px auto; } .receipt { border: 1px solid #ddd; padding: 4mm; } }
+          @media print { html, body { width: 74mm; } .receipt { border: 0; padding: 0; } }
+        </style></head><body><main class="receipt">
+          <div class="subtitle">PAYMENT RECEIPT</div><div class="rule"></div>
+          <div class="line"><span class="label">Bill No.</span><b class="value">${html(r.receiptNo)}</b></div>
+          <div class="line"><span class="label">Bill Date</span><b class="value">${html(String(r.paymentDate || '').slice(0,10))}</b></div>
+          <div class="line"><span class="label">Reg. No.</span><b class="value">${html(r.student?.student_id || r.student?.student_code || '-')}</b></div>
+          <div class="line"><span class="label">Student Name</span><b class="value">${html(r.student?.full_name || '-')}</b></div>
+          <div class="line"><span class="label">Fee Type</span><b class="value">Hostel / Mess Fee</b></div>
+          <div class="line"><span class="label">Payment Mode</span><b class="value">${html(r.method || '-')}</b></div>
+          <div class="line"><span class="label">Reference</span><b class="value">${html(r.reference || '-')}</b></div>
+          <div class="line"><span class="label">Bill Month</span><b class="value">${html(billMonth)}</b></div>
+          <div class="rule"></div>
+          <div class="line"><span class="label">Hostel Fee</span><b class="value">${money(r.hostelFee)}</b></div>
+          <div class="line"><span class="label">Mess Fee</span><b class="value">${money(r.messFee)}</b></div>
+          <div class="line" style="margin-top:2.5mm"><span class="label">Bill Amt.</span><b class="value amount">${money(r.billAmount)}</b></div>
+          <div class="line"><span class="label">Total Paid</span><b class="value">${money(r.totalPaid)}</b></div>
+          <div class="line"><span class="label">Balance Due</span><b class="value">${money(r.pending)}</b></div>
+          <div class="rule"></div>
+          <div class="footer">Computer generated receipt<br>Thank you</div>
+        </main><script>window.onload=function(){setTimeout(function(){window.focus();window.print();},350);};</script></body></html>`);
+      w.document.close();
+      return;
+    }
+    w.document.open();
       w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${html(r.receiptNo)}</title>
         <style>
           @page{size:80mm auto;margin:3mm}
