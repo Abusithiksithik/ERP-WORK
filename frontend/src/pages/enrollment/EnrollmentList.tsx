@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   FiX, FiEdit2,
-  FiDollarSign, FiPackage, FiTag,
+  FiDollarSign, FiPackage, FiTag, FiClock,
 } from 'react-icons/fi';
 import { toast } from 'react-toastify';
 import api from '../../api/axios';
@@ -27,6 +27,9 @@ const EnrollmentList: React.FC = () => {
   const [discountLoading, setDiscountLoading]   = useState(false);
   const [discountAmount, setDiscountAmount]     = useState('');
   const [selectedEnrollment, setSelectedEnrollment] = useState<Enrollment | null>(null);
+  const [historyEnrollment, setHistoryEnrollment] = useState<Enrollment | null>(null);
+  const [historyRows, setHistoryRows] = useState<any[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   const [payForm, setPayForm] = useState({
     amount: '', payment_date: new Date().toISOString().split('T')[0],
@@ -88,6 +91,18 @@ const EnrollmentList: React.FC = () => {
       fetchEnrollments();
     } catch (err: any) { toast.error(err.response?.data?.message || 'Failed'); }
     finally { setPayLoading(false); }
+  };
+
+  const openEnrollmentHistory = async (enr: Enrollment) => {
+    setHistoryEnrollment(enr);
+    setHistoryRows([]);
+    setHistoryLoading(true);
+    try {
+      const r = await api.get('/payments', { params: { student_id: enr.student_id, status: 'verified' } });
+      setHistoryRows((r.data.data || []).filter((p: any) => Number(p.enrollment_id) === Number(enr.id)));
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Unable to load payment history');
+    } finally { setHistoryLoading(false); }
   };
 
   const openDiscountModal = (enr: Enrollment) => {
@@ -254,6 +269,14 @@ const EnrollmentList: React.FC = () => {
                               >
                                 <FiTag />
                               </button>
+                              <button
+                                className="action-btn"
+                                title="Enrollment Payment History"
+                                style={{ background: 'rgba(14,165,233,0.12)', color: '#0ea5e9' }}
+                                onClick={() => openEnrollmentHistory(enr)}
+                              >
+                                <FiClock />
+                              </button>
                               {/* Materials */}
                               <button
                                 className="action-btn"
@@ -373,6 +396,32 @@ const EnrollmentList: React.FC = () => {
                 <button type="button" className="btn btn-secondary" onClick={() => setShowPayModal(false)}>Cancel</button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ══════════ ENROLLMENT PAYMENT HISTORY ══════════ */}
+      {historyEnrollment && (
+        <div className="modal-overlay" onClick={() => setHistoryEnrollment(null)}>
+          <div className="modal" style={{ maxWidth: 760, width: '95%' }} onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <h2 className="modal-title">Payment History – {historyEnrollment.student_name}</h2>
+                <small style={{ color: 'var(--text-muted)' }}>{historyEnrollment.student_code} · {historyEnrollment.course_name} · {historyEnrollment.batch_name || ''}</small>
+              </div>
+              <button className="modal-close" onClick={() => setHistoryEnrollment(null)}><FiX /></button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 10, marginBottom: 16 }}>
+              <div className="card" style={{ padding: 12 }}>Total Fee<strong style={{ display: 'block', fontSize: 19 }}>{fmt(Math.max(0, Number(historyEnrollment.total_fee || 0) - Number(historyEnrollment.discount || 0)))}</strong></div>
+              <div className="card" style={{ padding: 12 }}>Total Paid<strong style={{ display: 'block', fontSize: 19, color: 'var(--teal)' }}>{fmt(historyRows.reduce((n, p) => n + Number(p.amount || 0), 0))}</strong></div>
+              <div className="card" style={{ padding: 12 }}>Pending<strong style={{ display: 'block', fontSize: 19, color: 'var(--red)' }}>{fmt(Math.max(0, Number(historyEnrollment.total_fee || 0) - Number(historyEnrollment.discount || 0) - historyRows.reduce((n, p) => n + Number(p.amount || 0), 0)))}</strong></div>
+            </div>
+            {historyLoading ? <p>Loading payment history...</p> : <div className="table-container">
+              <table><thead><tr><th>Payment Date</th><th>Amount</th><th>Method</th><th>Fee Type</th><th>Reference</th><th>Recorded By</th><th>Status</th></tr></thead>
+                <tbody>{historyRows.map(p => <tr key={p.id}><td>{String(p.payment_date || '').slice(0,10)}</td><td>{fmt(p.amount)}</td><td>{p.method_type || '-'}</td><td>{p.payment_type || p.fee_type || 'Tuition'}</td><td>{p.transaction_reference || '-'}</td><td>{p.recorded_by_name || '-'}</td><td>{p.status || '-'}</td></tr>)}
+                  {!historyRows.length && <tr><td colSpan={7} style={{ textAlign: 'center' }}>No payment history found</td></tr>}</tbody>
+              </table>
+            </div>}
           </div>
         </div>
       )}

@@ -53,6 +53,47 @@ router.get('/', authorize('super_admin', 'admin', 'incharge'), async (req: AuthR
   }
 });
 
+// GET /api/payments/overall-history — unified tuition, uniform, hostel and exam history.
+router.get('/overall-history', authorize('super_admin', 'admin', 'incharge'), async (_req: AuthRequest, res: Response) => {
+  try {
+    const result = await query(`
+      SELECT * FROM (
+        SELECT p.id, 'payment' AS source, s.full_name AS student_name, s.student_id AS student_code,
+               p.payment_date, COALESCE(p.payment_type, 'course_fee') AS fee_type, p.amount,
+               COALESCE(pm.method_type, 'cash') AS payment_method,
+               p.transaction_reference AS reference, u.full_name AS recorded_by_name, p.status
+        FROM payments p
+        JOIN students s ON s.id=p.student_id
+        LEFT JOIN payment_methods pm ON pm.id=p.payment_method_id
+        LEFT JOIN users u ON u.id=p.verified_by
+        WHERE p.status='verified'
+        UNION ALL
+        SELECT hp.id, 'hostel' AS source, s.full_name, s.student_id,
+               hp.payment_date, 'hostel' AS fee_type, hp.amount,
+               COALESCE(hp.payment_method, 'cash') AS payment_method,
+               hp.reference, u.full_name AS recorded_by_name, 'verified' AS status
+        FROM hostel_payments hp
+        JOIN hostel_records hr ON hr.id=hp.hostel_record_id
+        JOIN students s ON s.id=hr.student_id
+        LEFT JOIN users u ON u.id=hp.recorded_by
+        UNION ALL
+        SELECT efp.id, 'exam' AS source, s.full_name, s.student_id,
+               efp.payment_date, 'exam' AS fee_type, efp.amount,
+               COALESCE(efp.payment_method, 'cash') AS payment_method,
+               efp.reference, u.full_name AS recorded_by_name, 'verified' AS status
+        FROM exam_fee_payments efp
+        JOIN students s ON s.id=efp.student_id
+        LEFT JOIN users u ON u.id=efp.recorded_by
+      ) history
+      ORDER BY payment_date DESC, id DESC
+    `);
+    res.json({ success: true, data: result.rows });
+  } catch (err) {
+    console.error('GET /payments/overall-history error:', err);
+    res.status(500).json({ success: false, message: 'Unable to load overall payment history' });
+  }
+});
+
 // POST /api/payments — manual admin entry, auto-verified.
 // Enrollment row locking prevents concurrent partial payments from exceeding the due balance.
 router.post('/', authorize('super_admin', 'admin', 'incharge'), async (req: AuthRequest, res: Response) => {

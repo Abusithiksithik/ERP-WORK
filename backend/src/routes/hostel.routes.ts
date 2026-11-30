@@ -237,40 +237,8 @@ router.get('/', authorize('super_admin', 'admin', 'incharge'), async (req: AuthR
         ORDER BY (date_trunc('month', hfp.start_date) = date_trunc('month', $1::date)) DESC, hfp.start_date DESC, hfp.id DESC
         LIMIT 1
       ) fp ON TRUE
-      WHERE LOWER(COALESCE(s.accommodation_type, '')) = 'hostel'
-        AND LOWER(COALESCE(s.status, '')) <> 'discontinued'
-        AND (
-          EXISTS (
-            SELECT 1 FROM hostel_fee_schedules fs
-            WHERE fs.hostel_record_id = hr.id
-              AND fs.deleted_at IS NULL
-              AND fs.start_date <= $2::date
-              AND fs.end_date > $1::date
-          )
-          OR EXISTS (
-            SELECT 1 FROM hostel_fee_periods hfp_month
-            WHERE hfp_month.hostel_record_id = hr.id
-              AND COALESCE(hfp_month.is_deleted, FALSE)=FALSE
-              AND hfp_month.start_date <= $2::date
-              AND hfp_month.end_date > $1::date
-          )
-          OR (
-            -- Before a fee schedule exists, show the hostel student only in
-            -- their admission month. They must not roll into later months until
-            -- a schedule is created.
-            NOT EXISTS (
-              SELECT 1 FROM hostel_fee_schedules fs_unscheduled
-              WHERE fs_unscheduled.hostel_record_id = hr.id
-                AND fs_unscheduled.deleted_at IS NULL
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM hostel_fee_periods fp_unscheduled
-              WHERE fp_unscheduled.hostel_record_id = hr.id
-            )
-            AND date_trunc('month', COALESCE(s.admission_date, s.created_at::date))
-                = date_trunc('month', $1::date)
-          )
-        )
+      WHERE LOWER(TRIM(COALESCE(s.accommodation_type, ''))) = 'hostel'
+        AND LOWER(TRIM(COALESCE(s.status, ''))) NOT IN ('discontinued', 'inactive')
     `;
 
     const params: unknown[] = [periodFrom, periodTo];

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { FiSearch, FiPrinter, FiCreditCard, FiRefreshCw, FiArrowLeft } from 'react-icons/fi';
+import { FiSearch, FiPrinter, FiCreditCard, FiRefreshCw, FiArrowLeft, FiClock } from 'react-icons/fi';
 import { toast } from 'react-toastify';
 import api from '../../api/axios';
 
@@ -48,6 +48,11 @@ const PaymentReceipt: React.FC = () => {
   const [detailLoading, setDetailLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [lastReceipt, setLastReceipt] = useState<AnyRow | null>(null);
+  const [showOverallHistory, setShowOverallHistory] = useState(false);
+  const [overallRows, setOverallRows] = useState<AnyRow[]>([]);
+  const [overallSearch, setOverallSearch] = useState('');
+  const [overallFeeType, setOverallFeeType] = useState('');
+  const [overallLoading, setOverallLoading] = useState(false);
 
   const loadBase = useCallback(async () => {
     setLoading(true);
@@ -321,6 +326,22 @@ const PaymentReceipt: React.FC = () => {
     w.document.close();
   };
 
+  const openOverallHistory = async () => {
+    setShowOverallHistory(true);
+    setOverallLoading(true);
+    try {
+      const r = await api.get('/payments/overall-history');
+      setOverallRows(r.data.data || []);
+    } catch (e: any) {
+      toast.error(e.response?.data?.message || 'Unable to load overall payment history');
+    } finally { setOverallLoading(false); }
+  };
+  const overallFiltered = overallRows.filter(p => {
+    const text = `${p.student_name || ''} ${p.student_code || ''}`.toLowerCase();
+    const fee = String(p.fee_type || 'tuition').toLowerCase();
+    return text.includes(overallSearch.toLowerCase()) && (!overallFeeType || fee.includes(overallFeeType));
+  });
+
   const filtered = students.filter(s => `${s.full_name} ${s.student_id} ${s.mobile || ''}`.toLowerCase().includes(search.toLowerCase()));
   const history = category === 'tuition' ? tuitionPayments : category === 'hostel' ? (hostelHistory?.payments || []) : examPayments;
 
@@ -328,8 +349,21 @@ const PaymentReceipt: React.FC = () => {
     {!student ? <>
       <div className="page-header">
         <div><h1 className="page-title">Payment Receipt</h1><p style={{ color: 'var(--text-muted)', marginTop: 4 }}>Select a student to view complete fee details and collect payments.</p></div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button className="btn btn-primary" onClick={() => navigate('/new-admissions')}>Add Student</button></div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button className="btn btn-secondary" onClick={openOverallHistory}><FiClock /> Overall Payment History</button><button className="btn btn-primary" onClick={() => navigate('/new-admissions')}>Add Student</button></div>
       </div>
+      {showOverallHistory && <div className="modal-overlay" onClick={() => setShowOverallHistory(false)}>
+        <div className="modal" style={{ maxWidth: 1100, width: '96%' }} onClick={e => e.stopPropagation()}>
+          <div className="modal-header"><h2 className="modal-title">Overall Payment History</h2><button className="modal-close" onClick={() => setShowOverallHistory(false)}>×</button></div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
+            <input className="form-control" style={{ maxWidth: 340 }} placeholder="Search student name / ID" value={overallSearch} onChange={e => setOverallSearch(e.target.value)} />
+            <select className="form-control" style={{ maxWidth: 220 }} value={overallFeeType} onChange={e => setOverallFeeType(e.target.value)}><option value="">All Fee Types</option><option value="course">Tuition</option><option value="hostel">Hostel</option><option value="uniform">Uniform</option><option value="exam">Exam</option></select>
+          </div>
+          {overallLoading ? <p>Loading payment history...</p> : <div className="table-container"><table><thead><tr><th>Student Name</th><th>Student ID</th><th>Payment Date</th><th>Fee Type</th><th>Amount</th><th>Payment Method</th><th>Reference Number</th><th>Recorded By</th></tr></thead><tbody>
+            {overallFiltered.map(p => <tr key={p.id}><td>{p.student_name || '-'}</td><td>{p.student_code || '-'}</td><td>{String(p.payment_date || '').slice(0,10)}</td><td>{p.fee_type || 'tuition'}</td><td>{money(p.amount)}</td><td>{p.payment_method || '-'}</td><td>{p.reference || '-'}</td><td>{p.recorded_by_name || '-'}</td></tr>)}
+            {!overallFiltered.length && <tr><td colSpan={8} style={{ textAlign: 'center' }}>No payment records found</td></tr>}
+          </tbody></table></div>}
+        </div>
+      </div>}
       <div className="card" style={{ padding: 18 }}>
         <h3 style={{ marginTop: 0 }}>Students</h3>
         <div style={{ position: 'relative', marginBottom: 12, maxWidth: 460 }}>
