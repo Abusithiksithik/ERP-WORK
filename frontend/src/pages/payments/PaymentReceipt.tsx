@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { FiSearch, FiPrinter, FiCreditCard, FiRefreshCw, FiArrowLeft, FiClock } from 'react-icons/fi';
+import { FiSearch, FiPrinter, FiCreditCard, FiRefreshCw, FiArrowLeft, FiClock, FiEdit2, FiTrash2 } from 'react-icons/fi';
 import { toast } from 'react-toastify';
 import api from '../../api/axios';
 
 type AnyRow = Record<string, any>;
 const money = (v: unknown) => `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const today = () => new Date().toISOString().slice(0, 10);
+const displayDate = (value: unknown) => { const raw = String(value || '').slice(0, 10); const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : raw || '-'; };
 const html = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const methodLabel = (m: AnyRow) => m.method_type === 'bank' ? `Bank${m.bank_name ? ` - ${m.bank_name}` : ''}` : m.method_type === 'upi' ? `UPI${m.upi_id ? ` - ${m.upi_id}` : ''}` : 'Cash';
 const studentYearLabel = (s: AnyRow) => {
@@ -53,6 +54,9 @@ const PaymentReceipt: React.FC = () => {
   const [overallSearch, setOverallSearch] = useState('');
   const [overallFeeType, setOverallFeeType] = useState('');
   const [overallLoading, setOverallLoading] = useState(false);
+  const [editingOverall, setEditingOverall] = useState<AnyRow | null>(null);
+  const [overallEditForm, setOverallEditForm] = useState({ amount: '', payment_date: today(), payment_method: 'cash', payment_method_id: '', reference: '' });
+  const [overallSaving, setOverallSaving] = useState(false);
 
   const loadBase = useCallback(async () => {
     setLoading(true);
@@ -229,14 +233,11 @@ const PaymentReceipt: React.FC = () => {
           <div class="line"><span class="label">Bill Date</span><b class="value">${html(String(r.paymentDate || '').slice(0,10))}</b></div>
           <div class="line"><span class="label">Reg. No.</span><b class="value">${html(r.student?.student_id || r.student?.student_code || '-')}</b></div>
           <div class="line"><span class="label">Student Name</span><b class="value">${html(r.student?.full_name || '-')}</b></div>
-          <div class="line"><span class="label">Fee Type</span><b class="value">Hostel / Mess Fee</b></div>
+          <div class="line"><span class="label">Fee Type</span><b class="value">${html(r.category === 'tuition' ? 'Tuition / Book Fee' : r.category === 'exam' ? 'Exam Fee' : 'Fee')}</b></div>
           <div class="line"><span class="label">Payment Mode</span><b class="value">${html(r.method || '-')}</b></div>
           <div class="line"><span class="label">Reference</span><b class="value">${html(r.reference || '-')}</b></div>
-          <div class="line"><span class="label">Bill Month</span><b class="value">${html(billMonth)}</b></div>
           <div class="rule"></div>
-          <div class="line"><span class="label">Hostel Fee</span><b class="value">${money(r.hostelFee)}</b></div>
-          <div class="line"><span class="label">Mess Fee</span><b class="value">${money(r.messFee)}</b></div>
-          <div class="line" style="margin-top:2.5mm"><span class="label">Bill Amt.</span><b class="value amount">${money(r.billAmount)}</b></div>
+          <div class="line" style="margin-top:2.5mm"><span class="label">Bill Amt.</span><b class="value amount">${money(r.billAmount ?? r.amount)}</b></div>
           <div class="line"><span class="label">Total Paid</span><b class="value">${money(r.totalPaid)}</b></div>
           <div class="line"><span class="label">Balance Due</span><b class="value">${money(r.pending)}</b></div>
           <div class="rule"></div>
@@ -273,20 +274,18 @@ const PaymentReceipt: React.FC = () => {
           <div class="line"><span class="label">Bill Date</span><b class="value">${html(String(r.paymentDate || '').slice(0,10))}</b></div>
           <div class="line"><span class="label">Reg. No.</span><b class="value">${html(r.student?.student_id || r.student?.student_code || '-')}</b></div>
           <div class="line"><span class="label">Student Name</span><b class="value">${html(r.student?.full_name || '-')}</b></div>
-          <div class="line"><span class="label">Fee Type</span><b class="value">Hostel / Mess Fee</b></div>
+          <div class="line"><span class="label">Fee Type</span><b class="value">${html(r.category === 'tuition' ? 'Tuition / Book Fee' : r.category === 'exam' ? 'Exam Fee' : 'Fee')}</b></div>
           <div class="line"><span class="label">Payment Mode</span><b class="value">${html(r.method || '-')}</b></div>
           <div class="line"><span class="label">Reference</span><b class="value">${html(r.reference || '-')}</b></div>
-          <div class="line"><span class="label">Bill Month</span><b class="value">${html(billMonth)}</b></div>
           <div class="rule"></div>
           <div class="line"><span class="label">Hostel Fee</span><b class="value">${money(r.hostelFee)}</b></div>
           <div class="line"><span class="label">Mess Fee</span><b class="value">${money(r.messFee)}</b></div>
           <div class="line" style="margin-top:3mm"><span class="label">Bill Amt.</span><b class="value amount">${money(r.billAmount)}</b></div>
           <div class="line"><span class="label">Total Paid</span><b class="value">${money(r.totalPaid)}</b></div>
           <div class="line"><span class="label">Balance Due</span><b class="value">${money(r.pending)}</b></div>
-          <div class="qr-wrap"><div id="payment-qr"></div><div class="qr-note">Scan QR to view payment details</div></div>
           <div class="rule"></div>
           <div class="footer">Computer generated receipt<br>Thank you</div>
-        </main><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script><script>window.onload=function(){var qrText=${qrPayloadScript};if(window.QRCode){new QRCode(document.getElementById('payment-qr'),{text:qrText,width:160,height:160,correctLevel:QRCode.CorrectLevel.M});}setTimeout(function(){window.print();},900);};</script></body></html>`);
+        </main><script>window.onload=function(){setTimeout(function(){window.print();},350);};</script></body></html>`);
       w.document.close();
       return;
     w.document.open();
@@ -352,16 +351,18 @@ const PaymentReceipt: React.FC = () => {
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button className="btn btn-secondary" onClick={openOverallHistory}><FiClock /> Overall Payment History</button><button className="btn btn-primary" onClick={() => navigate('/new-admissions')}>Add Student</button></div>
       </div>
       {showOverallHistory && <div className="modal-overlay" onClick={() => setShowOverallHistory(false)}>
-        <div className="modal" style={{ maxWidth: 1100, width: '96%' }} onClick={e => e.stopPropagation()}>
+        <div className="modal" style={{ maxWidth: 1100, width: '96%', animation: 'paymentHistoryIn .18s ease-out' }} onClick={e => e.stopPropagation()}>
+          <style>{`@keyframes paymentHistoryIn { from { opacity: 0; transform: translateY(8px) scale(.995); } to { opacity: 1; transform: translateY(0) scale(1); } } .payment-history-scroll { max-height: 68vh; overflow: auto; scroll-behavior: smooth; } .payment-history-scroll table tbody tr { transition: background-color .15s ease; } .payment-history-scroll table tbody tr:hover { background: rgba(99,102,241,.07); }`}</style>
           <div className="modal-header"><h2 className="modal-title">Overall Payment History</h2><button className="modal-close" onClick={() => setShowOverallHistory(false)}>×</button></div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
             <input className="form-control" style={{ maxWidth: 340 }} placeholder="Search student name / ID" value={overallSearch} onChange={e => setOverallSearch(e.target.value)} />
-            <select className="form-control" style={{ maxWidth: 220 }} value={overallFeeType} onChange={e => setOverallFeeType(e.target.value)}><option value="">All Fee Types</option><option value="course">Tuition</option><option value="hostel">Hostel</option><option value="uniform">Uniform</option><option value="exam">Exam</option></select>
+            <select className="form-control" style={{ maxWidth: 220 }} value={overallFeeType} onChange={e => setOverallFeeType(e.target.value)}><option value="">All Fee Types</option><option value="course">Tuition</option><option value="hostel">Hostel</option><option value="exam">Exam</option></select>
           </div>
-          {overallLoading ? <p>Loading payment history...</p> : <div className="table-container"><table><thead><tr><th>Student Name</th><th>Student ID</th><th>Payment Date</th><th>Fee Type</th><th>Amount</th><th>Payment Method</th><th>Reference Number</th><th>Recorded By</th></tr></thead><tbody>
-            {overallFiltered.map(p => <tr key={p.id}><td>{p.student_name || '-'}</td><td>{p.student_code || '-'}</td><td>{String(p.payment_date || '').slice(0,10)}</td><td>{p.fee_type || 'tuition'}</td><td>{money(p.amount)}</td><td>{p.payment_method || '-'}</td><td>{p.reference || '-'}</td><td>{p.recorded_by_name || '-'}</td></tr>)}
-            {!overallFiltered.length && <tr><td colSpan={8} style={{ textAlign: 'center' }}>No payment records found</td></tr>}
+          {overallLoading ? <p>Loading payment history...</p> : <div className="table-container payment-history-scroll"><table><thead><tr><th>Student Name</th><th>Student ID</th><th>Payment Date</th><th>Fee Type</th><th>Amount</th><th>Payment Method</th><th>Reference Number</th><th>Recorded By</th><th>Actions</th></tr></thead><tbody>
+            {overallFiltered.map(p => <tr key={`${p.source}-${p.id}`}><td>{p.student_name || '-'}</td><td>{p.student_code || '-'}</td><td>{displayDate(p.payment_date)}</td><td>{p.fee_type || 'tuition'}</td><td>{money(p.amount)}</td><td>{p.payment_method || '-'}</td><td>{p.reference || '-'}</td><td>{p.recorded_by_name || '-'}</td><td style={{ whiteSpace: 'nowrap' }}><button className="btn btn-secondary btn-sm" title="Edit payment" onClick={() => { setEditingOverall(p); setOverallEditForm({ amount: String(p.amount), payment_date: String(p.payment_date || '').slice(0,10), payment_method: p.payment_method || 'cash', payment_method_id: p.payment_method_id ? String(p.payment_method_id) : '', reference: p.reference || '' }); }}><FiEdit2 /></button> <button className="btn btn-danger btn-sm" title="Delete payment" onClick={async () => { if (!window.confirm('Delete this payment record? The paid and pending totals will be recalculated.')) return; try { await api.delete(`/payments/overall-history/${p.source}/${p.id}`); toast.success('Payment deleted'); await openOverallHistory(); if (student) await loadStudent(student); } catch (e: any) { toast.error(e.response?.data?.message || 'Unable to delete payment'); } }}><FiTrash2 /></button></td></tr>)}
+            {!overallFiltered.length && <tr><td colSpan={9} style={{ textAlign: 'center' }}>No payment records found</td></tr>}
           </tbody></table></div>}
+          {editingOverall && <div className="modal-overlay" style={{ zIndex: 1200 }} onClick={() => setEditingOverall(null)}><div className="modal" style={{ maxWidth: 520 }} onClick={e => e.stopPropagation()}><div className="modal-header"><h3 className="modal-title">Edit Payment Record</h3><button className="modal-close" onClick={() => setEditingOverall(null)}>×</button></div><form onSubmit={async e => { e.preventDefault(); setOverallSaving(true); try { await api.put(`/payments/overall-history/${editingOverall.source}/${editingOverall.id}`, { amount: Number(overallEditForm.amount), payment_date: overallEditForm.payment_date, payment_method: overallEditForm.payment_method, payment_method_id: overallEditForm.payment_method_id || undefined, reference: overallEditForm.reference }); toast.success('Payment updated'); setEditingOverall(null); await openOverallHistory(); if (student) await loadStudent(student); } catch (err: any) { toast.error(err.response?.data?.message || 'Unable to update payment'); } finally { setOverallSaving(false); } }}><div className="form-group"><label className="form-label">Amount *</label><input className="form-control" type="number" min="0.01" step="0.01" required value={overallEditForm.amount} onChange={e => setOverallEditForm(f => ({ ...f, amount: e.target.value }))} /></div><div className="form-group"><label className="form-label">Payment Date *</label><input className="form-control" type="date" required value={overallEditForm.payment_date} onChange={e => setOverallEditForm(f => ({ ...f, payment_date: e.target.value }))} /></div>{editingOverall.source === 'payment' ? <div className="form-group"><label className="form-label">Payment Method *</label><select className="form-control" required value={overallEditForm.payment_method_id} onChange={e => setOverallEditForm(f => ({ ...f, payment_method_id: e.target.value }))}><option value="">Select method</option>{methods.map(m => <option key={m.id} value={m.id}>{methodLabel(m)}</option>)}</select></div> : <div className="form-group"><label className="form-label">Payment Method</label><select className="form-control" value={overallEditForm.payment_method} onChange={e => setOverallEditForm(f => ({ ...f, payment_method: e.target.value }))}><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option></select></div>}<div className="form-group"><label className="form-label">Reference Number</label><input className="form-control" value={overallEditForm.reference} onChange={e => setOverallEditForm(f => ({ ...f, reference: e.target.value }))} /></div><div className="form-actions"><button type="button" className="btn btn-secondary" onClick={() => setEditingOverall(null)}>Cancel</button><button type="submit" className="btn btn-primary" disabled={overallSaving}>{overallSaving ? 'Saving...' : 'Save Changes'}</button></div></form></div></div>}
         </div>
       </div>}
       <div className="card" style={{ padding: 18 }}>

@@ -58,7 +58,7 @@ router.get('/overall-history', authorize('super_admin', 'admin', 'incharge'), as
   try {
     const result = await query(`
       SELECT * FROM (
-        SELECT p.id, 'payment' AS source, s.full_name AS student_name, s.student_id AS student_code,
+        SELECT p.id, 'payment' AS source, p.student_id, p.enrollment_id, p.payment_method_id, NULL::int AS hostel_record_id, NULL::int AS period_id, NULL::int AS exam_fee_record_id, s.full_name AS student_name, s.student_id AS student_code,
                p.payment_date, COALESCE(p.payment_type, 'course_fee') AS fee_type, p.amount,
                COALESCE(pm.method_type, 'cash') AS payment_method,
                p.transaction_reference AS reference, u.full_name AS recorded_by_name, p.status
@@ -68,7 +68,7 @@ router.get('/overall-history', authorize('super_admin', 'admin', 'incharge'), as
         LEFT JOIN users u ON u.id=p.verified_by
         WHERE p.status='verified'
         UNION ALL
-        SELECT hp.id, 'hostel' AS source, s.full_name, s.student_id,
+        SELECT hp.id, 'hostel' AS source, s.id AS student_id, NULL::int AS enrollment_id, NULL::int AS payment_method_id, hp.hostel_record_id, hp.period_id, NULL::int AS exam_fee_record_id, s.full_name, s.student_id,
                hp.payment_date, 'hostel' AS fee_type, hp.amount,
                COALESCE(hp.payment_method, 'cash') AS payment_method,
                hp.reference, u.full_name AS recorded_by_name, 'verified' AS status
@@ -77,7 +77,7 @@ router.get('/overall-history', authorize('super_admin', 'admin', 'incharge'), as
         JOIN students s ON s.id=hr.student_id
         LEFT JOIN users u ON u.id=hp.recorded_by
         UNION ALL
-        SELECT efp.id, 'exam' AS source, s.full_name, s.student_id,
+        SELECT efp.id, 'exam' AS source, s.id AS student_id, NULL::int AS enrollment_id, NULL::int AS payment_method_id, NULL::int AS hostel_record_id, NULL::int AS period_id, efp.exam_fee_record_id, s.full_name, s.student_id,
                efp.payment_date, 'exam' AS fee_type, efp.amount,
                COALESCE(efp.payment_method, 'cash') AS payment_method,
                efp.reference, u.full_name AS recorded_by_name, 'verified' AS status
@@ -173,6 +173,76 @@ router.post('/', authorize('super_admin', 'admin', 'incharge'), async (req: Auth
   } finally {
     client.release();
   }
+});
+
+// Unified edit/delete for the Overall Payment History table.
+router.put('/overall-history/:source/:id', authorize('super_admin', 'admin'), async (req: AuthRequest, res: Response) => {
+  const { source } = req.params;
+  const { amount, payment_date, payment_method, payment_method_id, reference, notes } = req.body;
+  const amt = Number(amount);
+  if (!Number.isFinite(amt) || amt <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(String(payment_date || ''))) {
+    res.status(400).json({ success: false, message: 'Enter a valid amount and payment date' }); return;
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    if (source === 'payment') {
+      const old = await client.query('SELECT * FROM payments WHERE id=$1 FOR UPDATE', [req.params.id]);
+      if (!old.rows.length) throw new Error('Payment not found');
+      const p = old.rows[0];
+      if (p.enrollment_id) {
+        const due = await client.query(`SELECT GREATEST(e.total_fee-COALESCE(e.discount,0)-(SELECT COALESCE(SUM(amount),0) FROM payments WHERE enrollment_id=e.id AND status='verified' AND id<>$2),0) AS due FROM enrollments e WHERE e.id=$1`, [p.enrollment_id, req.params.id]);
+        if (amt > Number(due.rows[0]?.due || 0) + 0.000001) throw new Error('Edited amount exceeds the remaining tuition balance');
+      }
+      await client.query(`UPDATE payments SET amount=$1,payment_date=$2,payment_method_id=$3,transaction_reference=$4,notes=$5 WHERE id=$6`, [amt,payment_date,payment_method_id || p.payment_method_id,reference || null,notes || null,req.params.id]);
+    } else if (source === 'hostel') {
+      const old = await client.query('SELECT * FROM hostel_payments WHERE id=$1 FOR UPDATE', [req.params.id]);
+      if (!old.rows.length) throw new Error('Payment not found');
+      const p = old.rows[0];
+      const due = await client.query(`SELECT GREATEST(COALESCE(fp.hostel_fee,0)+COALESCE(fp.mess_fee,0)-COALESCE(fp.discount,0)-(SELECT COALESCE(SUM(hp.amount),0) FROM hostel_payments hp WHERE (hp.period_id=fp.id OR (hp.period_id IS NULL AND hp.hostel_record_id=fp.hostel_record_id AND hp.payment_date BETWEEN fp.start_date AND fp.end_date)) AND hp.id<>$2),0) AS due FROM hostel_fee_periods fp WHERE (fp.id=$1 OR ($1::int IS NULL AND fp.hostel_record_id=$3 AND $4::date BETWEEN fp.start_date AND fp.end_date))`, [p.period_id, req.params.id, p.hostel_record_id, p.payment_date]);
+      if (amt > Number(due.rows[0]?.due || 0) + 0.000001) throw new Error('Edited amount exceeds the remaining hostel balance');
+      await client.query('UPDATE hostel_payments SET amount=$1,payment_date=$2,payment_method=$3,reference=$4,notes=$5 WHERE id=$6', [amt,payment_date,payment_method || p.payment_method,reference || null,notes || null,req.params.id]);
+      await client.query('UPDATE hostel_records SET paid_amount=(SELECT COALESCE(SUM(amount),0) FROM hostel_payments WHERE hostel_record_id=$1) WHERE id=$1',[p.hostel_record_id]);
+    } else if (source === 'exam') {
+      const old = await client.query('SELECT * FROM exam_fee_payments WHERE id=$1 FOR UPDATE', [req.params.id]);
+      if (!old.rows.length) throw new Error('Payment not found');
+      const p = old.rows[0];
+      const due = await client.query(`SELECT GREATEST(efr.exam_fee-COALESCE(efr.discount,0)-(SELECT COALESCE(SUM(amount),0) FROM exam_fee_payments WHERE exam_fee_record_id=efr.id AND id<>$2),0) AS due FROM exam_fee_records efr WHERE efr.id=$1`, [p.exam_fee_record_id, req.params.id]);
+      if (amt > Number(due.rows[0]?.due || 0) + 0.000001) throw new Error('Edited amount exceeds the remaining exam fee balance');
+      await client.query('UPDATE exam_fee_payments SET amount=$1,payment_date=$2,payment_method=$3,reference=$4,notes=$5 WHERE id=$6', [amt,payment_date,payment_method || p.payment_method,reference || null,notes || null,req.params.id]);
+      await client.query('UPDATE exam_fee_records SET paid_amount=(SELECT COALESCE(SUM(amount),0) FROM exam_fee_payments WHERE exam_fee_record_id=$1) WHERE id=$1',[p.exam_fee_record_id]);
+    } else { throw new Error('Unsupported payment type'); }
+    await client.query('COMMIT');
+    res.json({ success: true, message: 'Payment updated successfully' });
+  } catch (err: any) {
+    await client.query('ROLLBACK');
+    res.status(err.message === 'Payment not found' ? 404 : 400).json({ success: false, message: err.message || 'Unable to update payment' });
+  } finally { client.release(); }
+});
+
+router.delete('/overall-history/:source/:id', authorize('super_admin', 'admin'), async (req: AuthRequest, res: Response) => {
+  const { source, id } = req.params;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    if (source === 'payment') await client.query('DELETE FROM payments WHERE id=$1', [id]);
+    else if (source === 'hostel') {
+      const old = await client.query('SELECT hostel_record_id FROM hostel_payments WHERE id=$1 FOR UPDATE', [id]);
+      if (!old.rows.length) throw new Error('Payment not found');
+      const recordId = old.rows[0].hostel_record_id;
+      await client.query('DELETE FROM hostel_payments WHERE id=$1', [id]);
+      await client.query('UPDATE hostel_records SET paid_amount=(SELECT COALESCE(SUM(amount),0) FROM hostel_payments WHERE hostel_record_id=$1) WHERE id=$1', [recordId]);
+    } else if (source === 'exam') {
+      const old = await client.query('SELECT exam_fee_record_id FROM exam_fee_payments WHERE id=$1 FOR UPDATE', [id]);
+      if (!old.rows.length) throw new Error('Payment not found');
+      const recordId = old.rows[0].exam_fee_record_id;
+      await client.query('DELETE FROM exam_fee_payments WHERE id=$1', [id]);
+      await client.query('UPDATE exam_fee_records SET paid_amount=(SELECT COALESCE(SUM(amount),0) FROM exam_fee_payments WHERE exam_fee_record_id=$1) WHERE id=$1', [recordId]);
+    } else throw new Error('Unsupported payment type');
+    await client.query('COMMIT'); res.json({ success: true, message: 'Payment deleted successfully' });
+  } catch (err: any) {
+    await client.query('ROLLBACK'); res.status(err.message === 'Payment not found' ? 404 : 400).json({ success: false, message: err.message || 'Unable to delete payment' });
+  } finally { client.release(); }
 });
 
 // GET /api/payments/:id
