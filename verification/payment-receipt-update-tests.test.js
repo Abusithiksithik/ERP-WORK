@@ -11,10 +11,11 @@ test('receipt uses saved payment ID to generate deterministic unique bill number
 });
 
 test('thermal receipt is formatted for 80mm roll and prints the sample identity fields', () => {
-  assert.match(source, /@page\{size:80mm auto;margin:3mm\}/);
-  for (const label of ['NALAM HEALTH CARE', 'Bill No.', 'Bill Date', 'Reg. No.', 'Student Name', 'Bill Amt.', 'Total Paid', 'Balance Due']) {
+  assert.match(source, /@page\s*\{\s*size:\s*80mm auto;\s*margin:\s*3mm;\s*\}/);
+  for (const label of ['Bill No.', 'Bill Date', 'Reg. No.', 'Student Name', 'Bill Amt.', 'Total Paid', 'Balance Due']) {
     assert.ok(source.includes(label), `missing receipt field ${label}`);
   }
+  assert.doesNotMatch(source, /NALAM HEALTH CARE/i);
 });
 
 test('QR payload contains bill, student and paid/pending payment details', () => {
@@ -25,7 +26,14 @@ test('QR payload contains bill, student and paid/pending payment details', () =>
 });
 
 test('Adjustment and Add Student both navigate to New Candidates starting page', () => {
-  assert.equal((source.match(/navigate\('\/new-admissions'\)/g) || []).length, 4);
-  assert.match(source, />Adjustment<\/button>/);
+  assert.equal((source.match(/navigate\('\/new-admissions'\)/g) || []).length, 2);
+  assert.doesNotMatch(source, />Adjustment<\/button>/);
   assert.match(source, />Add Student<\/button>/);
+});
+
+
+test('receipt calculates bill amount from the selected fee category and uses local calendar date', () => {
+  assert.match(source, /selectedEnrollment\?\.total_fee \|\| tuitionTotal/);
+  assert.match(source, /category === 'hostel'[\s\S]*?category === 'tuition'[\s\S]*?examTotal/);
+  assert.match(source, /const today = \(\) => \{ const d = new Date\(\)/);
 });

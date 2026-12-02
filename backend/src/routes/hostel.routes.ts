@@ -416,15 +416,22 @@ router.put('/:id/monthly-bill', authorize('super_admin', 'admin'), async (req: A
     const from = `${month}-01`;
     const last = new Date(yy, mm, 0).getDate();
     const to = `${month}-${String(last).padStart(2, '0')}`;
-    const now = new Date();
-    const current = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     await client.query('BEGIN');
-    const student = await client.query(`SELECT hr.id, hr.student_id, COALESCE(s.admission_date,s.created_at::date) AS joining_date
+    const student = await client.query(`SELECT hr.id, hr.student_id,
+        TO_CHAR(COALESCE(s.admission_date::date, s.created_at::date), 'YYYY-MM') AS joining_month,
+        TO_CHAR(CURRENT_DATE, 'YYYY-MM') AS current_month
       FROM hostel_records hr JOIN students s ON s.id=hr.student_id
-      WHERE hr.id=$1 AND LOWER(COALESCE(s.accommodation_type,''))='hostel' AND LOWER(COALESCE(s.status,'')) <> 'discontinued' FOR UPDATE OF hr`, [id]);
+      WHERE hr.id=$1 AND LOWER(TRIM(COALESCE(s.accommodation_type,'')))='hostel'
+        AND LOWER(TRIM(COALESCE(s.status,''))) NOT IN ('discontinued','inactive') FOR UPDATE OF hr`, [id]);
     if (!student.rows.length) { await client.query('ROLLBACK'); res.status(404).json({success:false,message:'Hostel student not found.'}); return; }
-    const joining = String(student.rows[0].joining_date).slice(0,7);
-    if (month < joining || month > current) { await client.query('ROLLBACK'); res.status(400).json({success:false,message:'Only joining month through current month can be billed.'}); return; }
+    // Compare YYYY-MM strings returned by PostgreSQL to avoid JS Date/timezone shifts.
+    const joiningMonth = String(student.rows[0].joining_month || '');
+    const currentMonth = String(student.rows[0].current_month || '');
+    if (!joiningMonth || month < joiningMonth || month > currentMonth) {
+      await client.query('ROLLBACK');
+      res.status(400).json({ success:false, message:`Billing is allowed from joining month ${joiningMonth || 'not available'} through current month ${currentMonth || 'not available'}.`, details:{ requested_month:month, joining_month:joiningMonth || null, current_month:currentMonth || null } });
+      return;
+    }
     const existing = await client.query(`SELECT id, hostel_fee, mess_fee FROM hostel_fee_periods
       WHERE hostel_record_id=$1 AND start_date=$2::date AND COALESCE(is_deleted,FALSE)=FALSE ORDER BY id DESC LIMIT 1 FOR UPDATE`, [id, from]);
     if (existing.rows.length) {

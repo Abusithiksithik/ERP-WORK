@@ -6,7 +6,7 @@ import api from '../../api/axios';
 
 type AnyRow = Record<string, any>;
 const money = (v: unknown) => `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const displayDate = (value: unknown) => { const raw = String(value || '').slice(0, 10); const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : raw || '-'; };
 const html = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const methodLabel = (m: AnyRow) => m.method_type === 'bank' ? `Bank${m.bank_name ? ` - ${m.bank_name}` : ''}` : m.method_type === 'upi' ? `UPI${m.upi_id ? ` - ${m.upi_id}` : ''}` : 'Cash';
@@ -183,11 +183,17 @@ const PaymentReceipt: React.FC = () => {
         receiptNo: `NH-${prefix}-${form.paymentDate.replace(/-/g, '')}-${String(paymentId).padStart(6, '0')}`,
         student, category, amount, paymentDate: form.paymentDate, method: methodLabel(method),
         reference: form.reference, notes: form.notes, savedId: paymentId,
-        totalPaid: category === 'hostel' ? hostelPeriodPaid : (category === 'tuition' ? tuitionPaid : examPaid) + amount,
+        totalPaid: category === 'hostel' ? hostelPeriodPaid : category === 'tuition'
+          ? tuitionPayments.filter((p: AnyRow) => Number(p.enrollment_id) === Number(selectedEnrollment?.id)).reduce((sum: number, p: AnyRow) => sum + Number(p.amount || 0), 0) + amount
+          : examPaid + amount,
         pending: category === 'hostel' ? hostelPeriodPending : Math.max(0, due - amount),
         hostelFee: Number(selectedPeriod?.hostel_fee || 0),
         messFee: Number(selectedPeriod?.mess_fee || 0),
-        billAmount: Math.max(0, Number(selectedPeriod?.total_fee || 0) - Number(selectedPeriod?.discount || 0)),
+        billAmount: category === 'hostel'
+          ? Math.max(0, Number(selectedPeriod?.total_fee || 0) - Number(selectedPeriod?.discount || 0))
+          : category === 'tuition'
+            ? Math.max(0, Number(selectedEnrollment?.total_fee || tuitionTotal) - Number(selectedEnrollment?.discount || 0))
+            : examTotal,
         billMonth: selectedPeriod?.period_from || '',
         studentYear: studentYearLabel(student),
         totalOutstanding: hostelTotalOutstanding,
@@ -205,123 +211,64 @@ const PaymentReceipt: React.FC = () => {
   const printReceipt = (r: AnyRow, existingWindow?: Window | null) => {
     const w = existingWindow || window.open('', '_blank', 'width=420,height=760');
     if (!w) { toast.info('Allow pop-ups to print the receipt.'); return; }
-    if (r.category === 'hostel') {
-      const monthDate = String(r.billMonth || '');
-      const billMonth = monthDate && /^\d{4}-\d{2}/.test(monthDate)
-        ? new Date(`${monthDate.slice(0, 7)}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
-        : (monthDate || '-');
-      w.document.open();
-      w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${html(r.receiptNo)}</title>
-        <style>
-          @page { size: 80mm auto; margin: 3mm; }
-          * { box-sizing: border-box; }
-          html, body { width: 74mm; margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; }
-          body { font-size: 11px; line-height: 1.35; }
-          .receipt { width: 72mm; margin: 0 auto; padding: 1mm 0 2mm; break-inside: avoid; page-break-inside: avoid; }
-          .subtitle { text-align: center; font-size: 13px; font-weight: 700; letter-spacing: .35px; margin: 1mm 0 3mm; }
-          .rule { border-top: 1px dashed #000; margin: 2.2mm 0; }
-          .line { display: flex; gap: 2mm; align-items: flex-start; margin: 1.7mm 0; break-inside: avoid; page-break-inside: avoid; }
-          .label { width: 25mm; flex: 0 0 25mm; }
-          .value { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 700; text-align: left; }
-          .amount { font-size: 15px; font-weight: 800; }
-          .footer { text-align: center; margin-top: 3mm; font-size: 9px; line-height: 1.6; }
-          @media screen { body { margin: 10px auto; } .receipt { border: 1px solid #ddd; padding: 4mm; } }
-          @media print { html, body { width: 74mm; } .receipt { border: 0; padding: 0; } }
-        </style></head><body><main class="receipt">
-          <div class="subtitle">PAYMENT RECEIPT</div><div class="rule"></div>
-          <div class="line"><span class="label">Bill No.</span><b class="value">${html(r.receiptNo)}</b></div>
-          <div class="line"><span class="label">Bill Date</span><b class="value">${html(String(r.paymentDate || '').slice(0,10))}</b></div>
-          <div class="line"><span class="label">Reg. No.</span><b class="value">${html(r.student?.student_id || r.student?.student_code || '-')}</b></div>
-          <div class="line"><span class="label">Student Name</span><b class="value">${html(r.student?.full_name || '-')}</b></div>
-          <div class="line"><span class="label">Fee Type</span><b class="value">${html(r.category === 'tuition' ? 'Tuition / Book Fee' : r.category === 'exam' ? 'Exam Fee' : 'Fee')}</b></div>
-          <div class="line"><span class="label">Payment Mode</span><b class="value">${html(r.method || '-')}</b></div>
-          <div class="line"><span class="label">Reference</span><b class="value">${html(r.reference || '-')}</b></div>
-          <div class="rule"></div>
-          <div class="line" style="margin-top:2.5mm"><span class="label">Bill Amt.</span><b class="value amount">${money(r.billAmount ?? r.amount)}</b></div>
-          <div class="line"><span class="label">Total Paid</span><b class="value">${money(r.totalPaid)}</b></div>
-          <div class="line"><span class="label">Balance Due</span><b class="value">${money(r.pending)}</b></div>
-          <div class="rule"></div>
-          <div class="footer">Computer generated receipt<br>Thank you</div>
-        </main><script>window.onload=function(){setTimeout(function(){window.focus();window.print();},350);};</script></body></html>`);
-      w.document.close();
-      return;
-    }
-    w.document.open();
-      w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${html(r.receiptNo)}</title>
-        <style>
-          @page{size:80mm auto;margin:3mm}
-          *{box-sizing:border-box}
-          html,body{width:74mm;margin:0;padding:0;background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif}
-          body{font-size:11px;line-height:1.4}
-          .receipt{width:72mm;margin:0 auto;padding:1mm 0 3mm}
-          .brand{text-align:center;font-size:17px;line-height:1.2;font-weight:800;letter-spacing:.45px;margin:1mm 0 2mm}
-          .subtitle{text-align:center;font-size:12px;font-weight:700;letter-spacing:.3px;margin-bottom:4mm}
-          .rule{border-top:1px dashed #000;margin:2.5mm 0}
-          .line{display:flex;gap:2mm;align-items:flex-start;margin:2mm 0}
-          .label{width:25mm;flex:0 0 25mm}
-          .value{flex:1;overflow-wrap:anywhere;font-weight:700}
-          .amount{font-size:15px;font-weight:800}
-          .qr-wrap{text-align:center;margin:4mm auto 2mm;min-height:4mm}
-          #payment-qr{display:flex;justify-content:center;align-items:center;min-height:34mm;margin:0 auto 2mm}
-          #payment-qr img,#payment-qr canvas{width:31mm!important;height:31mm!important}
-          .qr-note{font-size:9px;text-align:center}
-          .footer{text-align:center;margin-top:4mm;font-size:10px;line-height:1.7}
-          @media screen{body{margin:10px auto}.receipt{border:1px solid #ddd;padding:4mm}}
-        </style></head><body><main class="receipt">
-          <div class="brand">NALAM HEALTH CARE</div>
-          <div class="subtitle">PAYMENT RECEIPT</div><div class="rule"></div>
-          <div class="line"><span class="label">Bill No.</span><b class="value">${html(r.receiptNo)}</b></div>
-          <div class="line"><span class="label">Bill Date</span><b class="value">${html(String(r.paymentDate || '').slice(0,10))}</b></div>
-          <div class="line"><span class="label">Reg. No.</span><b class="value">${html(r.student?.student_id || r.student?.student_code || '-')}</b></div>
-          <div class="line"><span class="label">Student Name</span><b class="value">${html(r.student?.full_name || '-')}</b></div>
-          <div class="line"><span class="label">Fee Type</span><b class="value">${html(r.category === 'tuition' ? 'Tuition / Book Fee' : r.category === 'exam' ? 'Exam Fee' : 'Fee')}</b></div>
-          <div class="line"><span class="label">Payment Mode</span><b class="value">${html(r.method || '-')}</b></div>
-          <div class="line"><span class="label">Reference</span><b class="value">${html(r.reference || '-')}</b></div>
-          <div class="rule"></div>
-          <div class="line"><span class="label">Hostel Fee</span><b class="value">${money(r.hostelFee)}</b></div>
-          <div class="line"><span class="label">Mess Fee</span><b class="value">${money(r.messFee)}</b></div>
-          <div class="line" style="margin-top:3mm"><span class="label">Bill Amt.</span><b class="value amount">${money(r.billAmount)}</b></div>
-          <div class="line"><span class="label">Total Paid</span><b class="value">${money(r.totalPaid)}</b></div>
-          <div class="line"><span class="label">Balance Due</span><b class="value">${money(r.pending)}</b></div>
-          <div class="rule"></div>
-          <div class="footer">Computer generated receipt<br>Thank you</div>
-        </main><script>window.onload=function(){setTimeout(function(){window.print();},350);};</script></body></html>`);
-      w.document.close();
-      return;
+    const categoryLabel = r.category === 'tuition' ? 'Tuition / Book Fee' : r.category === 'hostel' ? 'Hostel & Mess Fee' : 'Exam Fee';
+    const paymentDate = displayDate(r.paymentDate);
+    const billMonth = String(r.billMonth || '');
+    const billMonthLabel = /^\d{4}-\d{2}/.test(billMonth)
+      ? new Date(`${billMonth.slice(0, 7)}-01T12:00:00`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
+      : '';
+    const qrPayload = JSON.stringify({
+      billNo: r.receiptNo || '-', billDate: r.paymentDate || '',
+      registrationNo: r.student?.student_id || r.student?.student_code || '-',
+      studentName: r.student?.full_name || '-', feeCategory: categoryLabel,
+      amountPaidThisBill: Number(r.amount || 0), totalPaidAfterThisBill: Number(r.totalPaid ?? r.amount ?? 0),
+      pendingAfterThisBill: Number(r.pending || 0), paymentMethod: r.method || '-',
+      transactionReference: r.reference || '-',
+    }).replace(/</g, '\\u003c');
+    const hostelLines = r.category === 'hostel' ? `
+      <div class="line"><span class="label">Billing Month</span><b class="value">${html(billMonthLabel || '-')}</b></div>
+      <div class="line"><span class="label">Hostel Fee</span><b class="value">${money(r.hostelFee)}</b></div>
+      <div class="line"><span class="label">Mess Fee</span><b class="value">${money(r.messFee)}</b></div>` : '';
     w.document.open();
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${html(r.receiptNo)}</title>
       <style>
-        @page{size:80mm auto;margin:3mm}
-        *{box-sizing:border-box}
-        html,body{width:74mm;margin:0;padding:0;background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif}
-        body{font-size:11px;line-height:1.35}
-        .receipt{width:72mm;margin:0 auto;padding:1mm 0 3mm}
-        h1{text-align:center;font-size:17px;letter-spacing:.3px;margin:1mm 0 3mm;font-weight:700}
-        .subtitle{text-align:center;font-size:10px;margin-bottom:3mm}
-        .rule{border-top:1px dashed #000;margin:2mm 0}
-        .line{display:flex;gap:2mm;align-items:flex-start;margin:1.5mm 0}
-        .label{width:25mm;flex:0 0 25mm}
-        .value{flex:1;overflow-wrap:anywhere;font-weight:600}
-        .bill{font-size:12px}
-        .amount{font-size:15px;font-weight:700}
-        .footer{text-align:center;margin-top:3mm;font-size:9px}
-        @media screen{body{margin:10px auto}.receipt{border:1px solid #ddd;padding:4mm}}
+        @page { size: 80mm auto; margin: 3mm; }
+        * { box-sizing: border-box; }
+        html, body { width: 74mm; margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; }
+        body { font-size: 11px; line-height: 1.4; }
+        .receipt { width: 72mm; margin: 0 auto; padding: 1mm 0 3mm; break-inside: avoid; page-break-inside: avoid; }
+        .subtitle { text-align: center; font-size: 13px; font-weight: 700; letter-spacing: .35px; margin: 1mm 0 3mm; }
+        .rule { border-top: 1px dashed #000; margin: 2.5mm 0; }
+        .line { display: flex; gap: 2mm; align-items: flex-start; margin: 1.8mm 0; break-inside: avoid; page-break-inside: avoid; }
+        .label { width: 25mm; flex: 0 0 25mm; }
+        .value { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 700; }
+        .amount { font-size: 15px; font-weight: 800; }
+        #payment-qr { display: flex; justify-content: center; margin: 3mm auto 1mm; min-height: 28mm; }
+        #payment-qr img { width: 26mm; height: 26mm; }
+        .qr-note { text-align: center; font-size: 8px; }
+        .footer { text-align: center; margin-top: 3mm; font-size: 9px; line-height: 1.7; }
+        @media screen { body { margin: 10px auto; } .receipt { border: 1px solid #ddd; padding: 4mm; } }
+        @media print { html, body { width: 74mm; } .receipt { border: 0; padding: 0; } }
       </style></head><body><main class="receipt">
-      <div class="subtitle">PAYMENT RECEIPT</div><div class="rule"></div>
-      <div class="line bill"><span class="label">Bill No.</span><b class="value">${html(r.receiptNo)}</b></div>
-      <div class="line"><span class="label">Bill Date</span><b class="value">${html(String(r.paymentDate || '').slice(0,10))}</b></div>
-      <div class="line"><span class="label">Reg. No.</span><b class="value">${html(r.student.student_id || '-')}</b></div>
-      <div class="line"><span class="label">Student Name</span><b class="value">${html(r.student.full_name || '-')}</b></div>
-      <div class="line"><span class="label">Fee Type</span><b class="value">${html(r.category === 'tuition' ? 'Tuition / Book Fee' : r.category === 'hostel' ? 'Hostel Fee' : 'Exam Fee')}</b></div>
-      <div class="line"><span class="label">Payment Mode</span><b class="value">${html(r.method || '-')}</b></div>
-      <div class="line"><span class="label">Reference</span><b class="value">${html(r.reference || '-')}</b></div>
-      <div class="rule"></div>
-      <div class="line"><span class="label">Bill Amt.</span><b class="value amount">${money(r.amount)}</b></div>
-      <div class="line"><span class="label">Total Paid</span><b class="value">${money(r.totalPaid ?? r.amount)}</b></div>
-      <div class="line"><span class="label">Balance Due</span><b class="value">${money(r.pending ?? 0)}</b></div>
-      <div class="footer">Computer generated receipt<br>Thank you</div>
-      </main>
-      <script>window.onload=function(){setTimeout(function(){window.print();},300);};</script></body></html>`);
+        <div class="subtitle">PAYMENT RECEIPT</div><div class="rule"></div>
+        <div class="line"><span class="label">Bill No.</span><b class="value">${html(r.receiptNo || '-')}</b></div>
+        <div class="line"><span class="label">Bill Date</span><b class="value">${html(paymentDate)}</b></div>
+        <div class="line"><span class="label">Reg. No.</span><b class="value">${html(r.student?.student_id || r.student?.student_code || '-')}</b></div>
+        <div class="line"><span class="label">Student Name</span><b class="value">${html(r.student?.full_name || '-')}</b></div>
+        <div class="line"><span class="label">Fee Type</span><b class="value">${html(categoryLabel)}</b></div>
+        <div class="line"><span class="label">Payment Mode</span><b class="value">${html(r.method || '-')}</b></div>
+        <div class="line"><span class="label">Reference</span><b class="value">${html(r.reference || '-')}</b></div>
+        <div class="rule"></div>
+        ${hostelLines}
+        <div class="line" style="margin-top:2.5mm"><span class="label">Bill Amt.</span><b class="value amount">${money(r.billAmount ?? r.amount)}</b></div>
+        <div class="line"><span class="label">Payment Now</span><b class="value">${money(r.amount)}</b></div>
+        <div class="line"><span class="label">Total Paid</span><b class="value">${money(r.totalPaid ?? r.amount)}</b></div>
+        <div class="line"><span class="label">Balance Due</span><b class="value">${money(r.pending ?? 0)}</b></div>
+        <div class="rule"></div>
+        <div id="payment-qr"></div><div class="qr-note">Scan for payment details</div>
+        <div class="footer">Computer generated receipt<br>Thank you</div>
+      </main><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+      <script>const payload=${qrPayload};window.onload=function(){try{if(window.QRCode){new QRCode(document.getElementById('payment-qr'),{text:JSON.stringify(payload),width:180,height:180,correctLevel:QRCode.CorrectLevel.M});}}catch(e){}setTimeout(function(){window.focus();window.print();},500);};</script></body></html>`);
     w.document.close();
   };
 
@@ -401,11 +348,15 @@ const PaymentReceipt: React.FC = () => {
                 printReceipt({
                   receiptNo: `NH-${category === 'tuition' ? 'TU' : category === 'hostel' ? 'HB' : 'EX'}-${String(p.payment_date || '').slice(0,10).replace(/-/g, '')}-${String(p.id).padStart(6, '0')}`,
                   student, category, amount: p.amount,
-                  totalPaid: category === 'tuition' ? tuitionPaid : category === 'hostel' ? Number(paymentPeriod?.paid_amount || 0) : examPaid,
-                  pending: category === 'tuition' ? tuitionPending : category === 'hostel' ? Number(paymentPeriod?.pending_balance || 0) : examPending,
+                  totalPaid: category === 'tuition' ? Number(p.total_paid_for_enrollment || 0) : category === 'hostel' ? Number(paymentPeriod?.paid_amount || 0) : examPaid,
+                  pending: category === 'tuition' ? Number(p.balance_amount ?? tuitionPending) : category === 'hostel' ? Number(paymentPeriod?.pending_balance || 0) : examPending,
                   paymentDate: p.payment_date, method: p.method_type || p.payment_method || '-', reference: p.transaction_reference || p.reference, notes: p.notes,
                   hostelFee: Number(paymentPeriod?.hostel_fee || 0), messFee: Number(paymentPeriod?.mess_fee || 0),
-                  billAmount: Math.max(0, Number(paymentPeriod?.total_fee || 0) - Number(paymentPeriod?.discount || 0)),
+                  billAmount: category === 'tuition'
+                    ? Math.max(0, Number(p.total_fee || tuitionTotal) - Number(p.enrollment_discount || 0))
+                    : category === 'hostel'
+                      ? Math.max(0, Number(paymentPeriod?.total_fee || 0) - Number(paymentPeriod?.discount || 0))
+                      : examTotal,
                   billMonth: paymentPeriod?.period_from || p.period_from || '',
                   studentYear: studentYearLabel(student),
                   totalOutstanding: hostelPending,
