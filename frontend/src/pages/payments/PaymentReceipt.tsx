@@ -224,20 +224,20 @@ const PaymentReceipt: React.FC = () => {
     w.document.open();
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${html(r.receiptNo)}</title>
       <style>
-        @page { size: 80mm auto; margin: 3mm; }
+        @page { size: 80mm 80mm; margin: 0; }
         * { box-sizing: border-box; }
-        html, body { width: 74mm; margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; }
-        body { font-size: 11px; line-height: 1.4; }
-        .receipt { width: 72mm; margin: 0 auto; padding: 1mm 0 3mm; break-inside: avoid; page-break-inside: avoid; }
-        .subtitle { text-align: center; font-size: 13px; font-weight: 700; letter-spacing: .35px; margin: 1mm 0 3mm; }
-        .rule { border-top: 1px dashed #000; margin: 2.5mm 0; }
-        .line { display: flex; gap: 2mm; align-items: flex-start; margin: 1.8mm 0; break-inside: avoid; page-break-inside: avoid; }
+        html, body { width: 80mm; height: auto; min-height: 0; margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; }
+        body { font-size: 10px; line-height: 1.2; }
+        .receipt { width: 72mm; height: auto; min-height: 0; margin: 0 auto; padding: 1.5mm 0; }
+        .subtitle { text-align: center; font-size: 12px; font-weight: 700; letter-spacing: .25px; margin: 0 0 1.5mm; }
+        .rule { border-top: 1px dashed #000; margin: 1.5mm 0; }
+        .line { display: flex; gap: 2mm; align-items: flex-start; margin: .8mm 0; line-height: 1.2; break-inside: avoid; page-break-inside: avoid; }
         .label { width: 25mm; flex: 0 0 25mm; }
         .value { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 700; }
-        .amount { font-size: 15px; font-weight: 800; }
-        .footer { text-align: center; margin-top: 3mm; font-size: 9px; line-height: 1.7; }
+        .amount { font-size: 14px; font-weight: 800; }
+        .footer { text-align: center; margin-top: 1.5mm; font-size: 8px; line-height: 1.3; break-inside: avoid; page-break-inside: avoid; }
         @media screen { body { margin: 10px auto; } .receipt { border: 1px solid #ddd; padding: 4mm; } }
-        @media print { html, body { width: 74mm; } .receipt { border: 0; padding: 0; } }
+        @media print { html, body { width: 80mm; height: auto; min-height: 0; margin: 0; } .receipt { border: 0; padding: 1.5mm 0; } }
       </style></head><body><main class="receipt">
         <div class="subtitle">PAYMENT RECEIPT</div><div class="rule"></div>
         <div class="line"><span class="label">Bill No.</span><b class="value">${html(r.receiptNo || '-')}</b></div>
