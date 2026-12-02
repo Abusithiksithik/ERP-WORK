@@ -217,14 +217,6 @@ const PaymentReceipt: React.FC = () => {
     const billMonthLabel = /^\d{4}-\d{2}/.test(billMonth)
       ? new Date(`${billMonth.slice(0, 7)}-01T12:00:00`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
       : '';
-    const qrPayload = JSON.stringify({
-      billNo: r.receiptNo || '-', billDate: r.paymentDate || '',
-      registrationNo: r.student?.student_id || r.student?.student_code || '-',
-      studentName: r.student?.full_name || '-', feeCategory: categoryLabel,
-      amountPaidThisBill: Number(r.amount || 0), totalPaidAfterThisBill: Number(r.totalPaid ?? r.amount ?? 0),
-      pendingAfterThisBill: Number(r.pending || 0), paymentMethod: r.method || '-',
-      transactionReference: r.reference || '-',
-    }).replace(/</g, '\\u003c');
     const hostelLines = r.category === 'hostel' ? `
       <div class="line"><span class="label">Billing Month</span><b class="value">${html(billMonthLabel || '-')}</b></div>
       <div class="line"><span class="label">Hostel Fee</span><b class="value">${money(r.hostelFee)}</b></div>
@@ -243,9 +235,6 @@ const PaymentReceipt: React.FC = () => {
         .label { width: 25mm; flex: 0 0 25mm; }
         .value { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 700; }
         .amount { font-size: 15px; font-weight: 800; }
-        #payment-qr { display: flex; justify-content: center; margin: 3mm auto 1mm; min-height: 28mm; }
-        #payment-qr img { width: 26mm; height: 26mm; }
-        .qr-note { text-align: center; font-size: 8px; }
         .footer { text-align: center; margin-top: 3mm; font-size: 9px; line-height: 1.7; }
         @media screen { body { margin: 10px auto; } .receipt { border: 1px solid #ddd; padding: 4mm; } }
         @media print { html, body { width: 74mm; } .receipt { border: 0; padding: 0; } }
@@ -265,10 +254,8 @@ const PaymentReceipt: React.FC = () => {
         <div class="line"><span class="label">Total Paid</span><b class="value">${money(r.totalPaid ?? r.amount)}</b></div>
         <div class="line"><span class="label">Balance Due</span><b class="value">${money(r.pending ?? 0)}</b></div>
         <div class="rule"></div>
-        <div id="payment-qr"></div><div class="qr-note">Scan for payment details</div>
         <div class="footer">Computer generated receipt<br>Thank you</div>
-      </main><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-      <script>const payload=${qrPayload};window.onload=function(){try{if(window.QRCode){new QRCode(document.getElementById('payment-qr'),{text:JSON.stringify(payload),width:180,height:180,correctLevel:QRCode.CorrectLevel.M});}}catch(e){}setTimeout(function(){window.focus();window.print();},500);};</script></body></html>`);
+      </main><script>window.onload=function(){setTimeout(function(){window.focus();window.print();},150);};</script></body></html>`);
     w.document.close();
   };
 
