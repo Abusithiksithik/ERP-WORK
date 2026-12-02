@@ -735,6 +735,58 @@ const HostelList: React.FC = () => {
     setStaffSettingsOpen(false);
     toast.success('Senior staff list saved on this browser');
   };
+  const printHostelBills = () => {
+    if (!selectedBillPrintStudents.length) return;
+    const w = window.open('', '_blank', 'width=420,height=760');
+    if (!w) { toast.info('Allow pop-ups to print hostel bills.'); return; }
+    const escapeHtml = (value: unknown) => { const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }; return String(value ?? '-').replace(/[&<>"']/g, ch => entities[ch]); };
+    const pages = selectedBillPrintStudents.map((student, index) => {
+      const total = Math.max(0, student.total_fee - student.discount);
+      const paid = student.period_paid_amount;
+      const due = Math.max(0, total - paid);
+      const billNo = `HB-${student.period_id}-${student.student_code || student.student_id}`;
+      const line = (label: string, value: string, extra = '') => `<div class="line ${extra}"><span class="label">${label}</span><b class="value">${value}</b></div>`;
+      return `<main class="bill ${index < selectedBillPrintStudents.length - 1 ? 'next-page' : ''}">
+        <div class="subtitle">HOSTEL BILL</div><div class="rule"></div>
+        ${line('Bill No.', escapeHtml(billNo))}
+        ${line('Bill Date', escapeHtml(displayDate(localISO(new Date()))))}
+        ${line('Reg. No.', escapeHtml(student.student_code || student.student_id))}
+        ${line('Student Name', escapeHtml(student.full_name))}
+        ${line('Year', escapeHtml(studentAcademicYear(student)))}
+        ${line('Fee Type', 'Hostel / Mess Fee')}
+        ${line('Billing Month', escapeHtml(monthLabel(periodMonth)))}
+        <div class="rule"></div>
+        ${line('Hostel Fee', `₹${fmt(student.hostel_fee)}.00`)}
+        ${line('Mess Fee', `₹${fmt(student.mess_fee)}.00`)}
+        ${line('Bill Amt.', `₹${fmt(total)}.00`, 'amount-line')}
+        ${line('Total Paid', `₹${fmt(paid)}.00`)}
+        ${line('Balance Due', `₹${fmt(due)}.00`)}
+        <div class="rule"></div>
+        ${line('Total Outstanding', `₹${fmt(student.pending_balance)}.00`)}
+        <div class="rule"></div><div class="footer">Computer generated bill<br>Thank you</div>
+      </main>`;
+    }).join('');
+    w.document.open();
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title> </title><style>
+      @page{size:80mm 85mm;margin:0}
+      *{box-sizing:border-box}
+      html,body{width:80mm!important;margin:0!important;padding:0!important;background:#fff!important;color:#000!important;font-family:Arial,Helvetica,sans-serif!important;overflow:visible!important}
+      body{font-size:10px;line-height:1.15}
+      .bill{display:block;width:72mm;height:auto;min-height:0;margin:0 auto;padding:1.2mm 0;break-inside:avoid;page-break-inside:avoid}
+      .subtitle{text-align:center;font-size:12px;font-weight:700;letter-spacing:.2px;margin:0 0 1mm}
+      .rule{border-top:1px dashed #000;margin:1mm 0;height:0}
+      .line{display:flex;gap:1.5mm;align-items:flex-start;margin:.65mm 0;line-height:1.15;break-inside:avoid;page-break-inside:avoid}
+      .label{width:24mm;flex:0 0 24mm}
+      .value{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:700;text-align:left}
+      .amount-line .value{font-size:13px;font-weight:800}
+      .footer{text-align:center;margin-top:1mm;font-size:7px;line-height:1.15;break-inside:avoid;page-break-inside:avoid}
+      .next-page{break-after:page;page-break-after:always}
+      @media screen{body{margin:10px auto!important}.bill{border:1px solid #ddd;padding:3mm}}
+      @media print{@page{size:80mm 85mm;margin:0}html,body{width:80mm!important;margin:0!important;padding:0!important}.bill{width:72mm;margin:0 auto;padding:1.2mm 0}.next-page{break-after:page;page-break-after:always}}
+    </style></head><body>${pages}<script>window.onload=function(){setTimeout(function(){window.focus();window.print();},200)};</script></body></html>`);
+    w.document.close();
+  };
+
   const printReceipt = () => window.print();
   const downloadReceipt = () => {
     if (!receiptTarget) return;
@@ -949,7 +1001,7 @@ const HostelList: React.FC = () => {
             <strong>{fmt(student.total_fee)}</strong>
           </label>)}
         </div>}
-        <div className="form-actions"><button type="button" className="btn btn-primary" disabled={!selectedBillPrintStudents.length} onClick={() => window.print()}><FiPrinter style={{ marginRight: 6 }} /> Print Selected ({selectedBillPrintStudents.length})</button><button type="button" className="btn btn-secondary" onClick={() => setBillPrintOpen(false)}>Cancel</button></div>
+        <div className="form-actions"><button type="button" className="btn btn-primary" disabled={!selectedBillPrintStudents.length} onClick={printHostelBills}><FiPrinter style={{ marginRight: 6 }} /> Print Selected ({selectedBillPrintStudents.length})</button><button type="button" className="btn btn-secondary" onClick={() => setBillPrintOpen(false)}>Cancel</button></div>
       </div></div>}
 
       <div id="hostel-bill-print-root" aria-hidden="true">
@@ -983,22 +1035,23 @@ const HostelList: React.FC = () => {
       </div>
       <style>{`#hostel-bill-print-root{display:none}
 @media print{
-  @page{size:80mm 100mm!important;margin:0!important}
-  html,body{width:80mm!important;margin:0!important;padding:0!important;background:#fff!important}
+  /* RP3200 Plus: one compact portrait thermal page per selected bill */
+  @page{size:80mm 85mm!important;margin:0!important}
+  html,body{display:block!important;width:80mm!important;height:auto!important;min-height:0!important;margin:0!important;padding:0!important;background:#fff!important;overflow:visible!important}
   body *{visibility:hidden!important}
   #hostel-bill-print-root,#hostel-bill-print-root *{visibility:visible!important}
   #hostel-bill-print-root{display:block!important;position:absolute!important;left:0!important;top:0!important;width:80mm!important;margin:0!important;padding:0!important;background:#fff!important;color:#111!important}
-  .hostel-bill-print-page{display:block!important;box-sizing:border-box!important;width:80mm!important;height:100mm!important;min-height:100mm!important;margin:0!important;padding:4mm 5mm!important;overflow:hidden!important;background:#fff!important;color:#111!important;font:10px/1.35 Arial,Helvetica,sans-serif!important;break-after:page!important;page-break-after:always!important;break-inside:avoid!important;page-break-inside:avoid!important}
+  .hostel-bill-print-page{display:block!important;box-sizing:border-box!important;width:80mm!important;height:85mm!important;min-height:85mm!important;margin:0!important;padding:2.5mm 4mm!important;overflow:hidden!important;background:#fff!important;color:#111!important;font:10px/1.2 Arial,Helvetica,sans-serif!important;break-inside:avoid!important;page-break-inside:avoid!important;break-after:page!important;page-break-after:always!important}
   .hostel-bill-print-page:last-child{break-after:auto!important;page-break-after:auto!important}
-  .hostel-bill-print-page h1{text-align:center;font-size:12px;line-height:1.3;letter-spacing:.3px;margin:0 0 6px;font-weight:700}
-  .hostel-bill-print-page hr{border:0;border-top:1px dashed #333;margin:6px 0}
-  .hostel-bill-print-grid{display:grid;grid-template-columns:38% minmax(0,62%);gap:4px 5px;padding:4px 0 6px;font-size:10px}
+  .hostel-bill-print-page h1{text-align:center;font-size:12px;line-height:1.2;letter-spacing:.2px;margin:0 0 3px;font-weight:700}
+  .hostel-bill-print-page hr{border:0;border-top:1px dashed #333;margin:3px 0}
+  .hostel-bill-print-grid{display:grid;grid-template-columns:38% minmax(0,62%);gap:2px 4px;padding:2px 0 3px;font-size:10px;line-height:1.2}
   .hostel-bill-print-grid span{overflow-wrap:anywhere}
   .hostel-bill-print-grid strong{text-align:right;overflow-wrap:anywhere}
-  .hostel-bill-print-line{display:flex;justify-content:space-between;align-items:flex-start;gap:6px;padding:3px 0;font-size:10px}
+  .hostel-bill-print-line{display:flex;justify-content:space-between;align-items:flex-start;gap:5px;padding:2px 0;font-size:10px;line-height:1.2}
   .hostel-bill-print-line strong{text-align:right;font-weight:700}
-  .hostel-bill-print-total{font-size:11px;font-weight:800;margin-top:2px}
-  .hostel-bill-print-page footer{text-align:center;line-height:1.4;margin-top:7px;font-size:9px}
+  .hostel-bill-print-total{font-size:11px;font-weight:800;margin-top:1px}
+  .hostel-bill-print-page footer{text-align:center;line-height:1.2;margin-top:3px;font-size:9px}
   .hostel-bill-print-page strong{font-weight:700}
 }`}</style>
 
