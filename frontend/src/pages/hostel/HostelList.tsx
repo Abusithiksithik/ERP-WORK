@@ -736,6 +736,29 @@ const HostelList: React.FC = () => {
     toast.success('Senior staff list saved on this browser');
   };
   const printReceipt = () => window.print();
+
+  // Override the app-wide landscape report print rule only for Hostel Bills.
+  const printHostelBills = () => {
+    const printStyle = document.createElement('style');
+    printStyle.setAttribute('data-hostel-bill-print-orientation', 'true');
+    printStyle.textContent = `
+      @media print {
+        @page { size: 80mm 100mm !important; margin: 0 !important; }
+        html, body { width: 80mm !important; margin: 0 !important; padding: 0 !important; }
+        #hostel-bill-print-root { width: 80mm !important; }
+        .hostel-bill-print-page { width: 80mm !important; height: 100mm !important; }
+      }
+    `;
+    document.head.appendChild(printStyle);
+    const cleanup = () => {
+      printStyle.remove();
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+    // Fallback cleanup for browsers that do not fire afterprint reliably.
+    window.setTimeout(cleanup, 30000);
+  };
   const downloadReceipt = () => {
     if (!receiptTarget) return;
     const html = document.getElementById('hostel-receipt-print')?.outerHTML;
@@ -949,7 +972,7 @@ const HostelList: React.FC = () => {
             <strong>{fmt(student.total_fee)}</strong>
           </label>)}
         </div>}
-        <div className="form-actions"><button type="button" className="btn btn-primary" disabled={!selectedBillPrintStudents.length} onClick={() => window.print()}><FiPrinter style={{ marginRight: 6 }} /> Print Selected ({selectedBillPrintStudents.length})</button><button type="button" className="btn btn-secondary" onClick={() => setBillPrintOpen(false)}>Cancel</button></div>
+        <div className="form-actions"><button type="button" className="btn btn-primary" disabled={!selectedBillPrintStudents.length} onClick={printHostelBills}><FiPrinter style={{ marginRight: 6 }} /> Print Selected ({selectedBillPrintStudents.length})</button><button type="button" className="btn btn-secondary" onClick={() => setBillPrintOpen(false)}>Cancel</button></div>
       </div></div>}
 
       <div id="hostel-bill-print-root" aria-hidden="true">
