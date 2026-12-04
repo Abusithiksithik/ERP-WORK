@@ -256,7 +256,7 @@ const PaymentReceipt: React.FC = () => {
           font-family: Arial, Helvetica, sans-serif;
           overflow: visible !important;
         }
-        body { font-size: 10px; line-height: 1.15; }
+        body { font-size: 12px; line-height: 1.2; }
         .receipt {
           display: block;
           position: static;
@@ -269,7 +269,7 @@ const PaymentReceipt: React.FC = () => {
           break-inside: avoid;
           page-break-inside: avoid;
         }
-        .subtitle { text-align: center; font-size: 12px; font-weight: 700; letter-spacing: .2px; margin: 0 0 1mm; }
+        .subtitle { text-align: center; font-size: 13px; font-weight: 700; letter-spacing: .2px; margin: 0 0 1mm; }
         .rule { border-top: 1px dashed #000; margin: 1mm 0; height: 0; }
         .line {
           display: flex;
@@ -282,12 +282,12 @@ const PaymentReceipt: React.FC = () => {
         }
         .label { width: 24mm; flex: 0 0 24mm; }
         .value { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 700; }
-        .amount { font-size: 13px; font-weight: 800; }
+        .amount { font-size: 14px; font-weight: 800; }
         .footer {
           text-align: center;
           margin-top: 1mm;
-          font-size: 7px;
-          line-height: 1.15;
+          font-size: 8px;
+          line-height: 1.2;
           break-inside: avoid;
           page-break-inside: avoid;
         }
