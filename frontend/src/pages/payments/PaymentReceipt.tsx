@@ -241,7 +241,7 @@ const PaymentReceipt: React.FC = () => {
     printDocument.write(`<!doctype html><html><head><meta charset="utf-8"><title>${html(r.receiptNo)}</title>
       <style>
         /* Compact single-page 80mm thermal receipt for RP3200 Plus */
-        @page { size: 80mm 100mm; margin: 0; }
+        @page { size: 80mm auto; margin: 0; }
         * { box-sizing: border-box; }
         html, body {
           display: block !important;
@@ -296,7 +296,7 @@ const PaymentReceipt: React.FC = () => {
           .receipt { border: 1px solid #ddd; padding: 3mm; }
         }
         @media print {
-          @page { size: 80mm 100mm; margin: 0; }
+          @page { size: 80mm auto; margin: 0; }
           html, body { width: 80mm !important; height: auto !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }
           .receipt { width: 72mm; margin: 0 auto; padding: 1.2mm 0; }
         }
