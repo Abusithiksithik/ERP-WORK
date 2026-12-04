@@ -157,7 +157,6 @@ const PaymentReceipt: React.FC = () => {
     if (category === 'hostel' && (!hostel?.hostel_record_id || !selectedPeriod?.period_id)) { toast.error('No active hostel fee period found'); return; }
     if (category === 'exam' && !exam?.exam_fee_record_id) { toast.error('Exam fee record is not available for this student'); return; }
     const method = paymentMethods.find(m => String(m.id) === form.methodId);
-    const printWindow = window.open('', '_blank', 'width=850,height=900');
     setSaving(true);
     try {
       let response: AnyRow;
@@ -203,14 +202,31 @@ const PaymentReceipt: React.FC = () => {
       setForm(f => ({ ...f, amount: '', reference: '', notes: '' }));
       await loadStudent(student);
       setLastReceipt(receipt);
-      printReceipt(receipt, printWindow);
-    } catch (err: any) { printWindow?.close(); toast.error(err.response?.data?.message || 'Payment failed'); }
+      printReceipt(receipt);
+    } catch (err: any) { toast.error(err.response?.data?.message || 'Payment failed'); }
     finally { setSaving(false); }
   };
 
-  const printReceipt = (r: AnyRow, existingWindow?: Window | null) => {
-    const w = existingWindow || window.open('', '_blank', 'width=420,height=760');
-    if (!w) { toast.info('Allow pop-ups to print the receipt.'); return; }
+  const printReceipt = (r: AnyRow) => {
+    // Use a hidden same-page iframe instead of opening an about:blank popup.
+    // This works in the installed desktop wrapper without invoking Windows link handling.
+    const printFrame = document.createElement('iframe');
+    printFrame.setAttribute('aria-hidden', 'true');
+    printFrame.title = 'Payment receipt print';
+    printFrame.style.position = 'fixed';
+    printFrame.style.right = '0';
+    printFrame.style.bottom = '0';
+    printFrame.style.width = '0';
+    printFrame.style.height = '0';
+    printFrame.style.border = '0';
+    document.body.appendChild(printFrame);
+    const printWindow = printFrame.contentWindow;
+    const printDocument = printFrame.contentDocument;
+    if (!printWindow || !printDocument) {
+      printFrame.remove();
+      toast.error('Unable to prepare receipt for printing.');
+      return;
+    }
     const categoryLabel = r.category === 'tuition' ? 'Tuition / Book Fee' : r.category === 'hostel' ? 'Hostel & Mess Fee' : 'Exam Fee';
     const paymentDate = displayDate(r.paymentDate);
     const billMonth = String(r.billMonth || '');
@@ -221,23 +237,69 @@ const PaymentReceipt: React.FC = () => {
       <div class="line"><span class="label">Billing Month</span><b class="value">${html(billMonthLabel || '-')}</b></div>
       <div class="line"><span class="label">Hostel Fee</span><b class="value">${money(r.hostelFee)}</b></div>
       <div class="line"><span class="label">Mess Fee</span><b class="value">${money(r.messFee)}</b></div>` : '';
-    w.document.open();
-    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${html(r.receiptNo)}</title>
+    printDocument.open();
+    printDocument.write(`<!doctype html><html><head><meta charset="utf-8"><title>${html(r.receiptNo)}</title>
       <style>
-        @page { size: 80mm 80mm; margin: 0; }
+        /* Compact single-page 80mm thermal receipt for RP3200 Plus */
+        @page { size: 80mm 100mm; margin: 0; }
         * { box-sizing: border-box; }
-        html, body { width: 80mm; height: auto; min-height: 0; margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; }
-        body { font-size: 10px; line-height: 1.2; }
-        .receipt { width: 72mm; height: auto; min-height: 0; margin: 0 auto; padding: 1.5mm 0; }
-        .subtitle { text-align: center; font-size: 12px; font-weight: 700; letter-spacing: .25px; margin: 0 0 1.5mm; }
-        .rule { border-top: 1px dashed #000; margin: 1.5mm 0; }
-        .line { display: flex; gap: 2mm; align-items: flex-start; margin: .8mm 0; line-height: 1.2; break-inside: avoid; page-break-inside: avoid; }
-        .label { width: 25mm; flex: 0 0 25mm; }
+        html, body {
+          display: block !important;
+          width: 80mm !important;
+          height: auto !important;
+          min-height: 0 !important;
+          max-height: none !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          background: #fff;
+          color: #000;
+          font-family: Arial, Helvetica, sans-serif;
+          overflow: visible !important;
+        }
+        body { font-size: 10px; line-height: 1.15; }
+        .receipt {
+          display: block;
+          position: static;
+          width: 72mm;
+          height: auto;
+          min-height: 0;
+          max-height: none;
+          margin: 0 auto;
+          padding: 1.2mm 0;
+          break-inside: avoid;
+          page-break-inside: avoid;
+        }
+        .subtitle { text-align: center; font-size: 12px; font-weight: 700; letter-spacing: .2px; margin: 0 0 1mm; }
+        .rule { border-top: 1px dashed #000; margin: 1mm 0; height: 0; }
+        .line {
+          display: flex;
+          gap: 1.5mm;
+          align-items: flex-start;
+          margin: .65mm 0;
+          line-height: 1.15;
+          break-inside: avoid;
+          page-break-inside: avoid;
+        }
+        .label { width: 24mm; flex: 0 0 24mm; }
         .value { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 700; }
-        .amount { font-size: 14px; font-weight: 800; }
-        .footer { text-align: center; margin-top: 1.5mm; font-size: 8px; line-height: 1.3; break-inside: avoid; page-break-inside: avoid; }
-        @media screen { body { margin: 10px auto; } .receipt { border: 1px solid #ddd; padding: 4mm; } }
-        @media print { html, body { width: 80mm; height: auto; min-height: 0; margin: 0; } .receipt { border: 0; padding: 1.5mm 0; } }
+        .amount { font-size: 13px; font-weight: 800; }
+        .footer {
+          text-align: center;
+          margin-top: 1mm;
+          font-size: 7px;
+          line-height: 1.15;
+          break-inside: avoid;
+          page-break-inside: avoid;
+        }
+        @media screen {
+          body { margin: 10px auto !important; }
+          .receipt { border: 1px solid #ddd; padding: 3mm; }
+        }
+        @media print {
+          @page { size: 80mm 100mm; margin: 0; }
+          html, body { width: 80mm !important; height: auto !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }
+          .receipt { width: 72mm; margin: 0 auto; padding: 1.2mm 0; }
+        }
       </style></head><body><main class="receipt">
         <div class="subtitle">PAYMENT RECEIPT</div><div class="rule"></div>
         <div class="line"><span class="label">Bill No.</span><b class="value">${html(r.receiptNo || '-')}</b></div>
@@ -255,8 +317,21 @@ const PaymentReceipt: React.FC = () => {
         <div class="line"><span class="label">Balance Due</span><b class="value">${money(r.pending ?? 0)}</b></div>
         <div class="rule"></div>
         <div class="footer">Computer generated receipt<br>Thank you</div>
-      </main><script>window.onload=function(){setTimeout(function(){window.focus();window.print();},150);};</script></body></html>`);
-    w.document.close();
+      </main></body></html>`);
+    printDocument.close();
+    const cleanupPrintFrame = () => window.setTimeout(() => printFrame.remove(), 1000);
+    printWindow.onafterprint = cleanupPrintFrame;
+    window.setTimeout(() => {
+      try {
+        printWindow.focus();
+        printWindow.print();
+        // Fallback cleanup for WebViews that do not fire afterprint.
+        window.setTimeout(cleanupPrintFrame, 60000);
+      } catch {
+        printFrame.remove();
+        toast.error('Unable to open the print dialog.');
+      }
+    }, 300);
   };
 
   const openOverallHistory = async () => {

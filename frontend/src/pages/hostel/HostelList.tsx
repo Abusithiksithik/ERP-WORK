@@ -737,8 +737,25 @@ const HostelList: React.FC = () => {
   };
   const printHostelBills = () => {
     if (!selectedBillPrintStudents.length) return;
-    const w = window.open('', '_blank', 'width=420,height=760');
-    if (!w) { toast.info('Allow pop-ups to print hostel bills.'); return; }
+    // Print inside a hidden same-page iframe. Avoid window.open('about:blank'),
+    // which desktop WebView wrappers may incorrectly hand to Windows as an external link.
+    const printFrame = document.createElement('iframe');
+    printFrame.setAttribute('aria-hidden', 'true');
+    printFrame.title = 'Hostel bill print';
+    printFrame.style.position = 'fixed';
+    printFrame.style.right = '0';
+    printFrame.style.bottom = '0';
+    printFrame.style.width = '0';
+    printFrame.style.height = '0';
+    printFrame.style.border = '0';
+    document.body.appendChild(printFrame);
+    const printWindow = printFrame.contentWindow;
+    const printDocument = printFrame.contentDocument;
+    if (!printWindow || !printDocument) {
+      printFrame.remove();
+      toast.error('Unable to prepare hostel bill for printing.');
+      return;
+    }
     const escapeHtml = (value: unknown) => { const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }; return String(value ?? '-').replace(/[&<>"']/g, ch => entities[ch]); };
     const pages = selectedBillPrintStudents.map((student, index) => {
       const total = Math.max(0, student.total_fee - student.discount);
@@ -766,8 +783,8 @@ const HostelList: React.FC = () => {
         <div class="rule"></div><div class="footer">Computer generated bill<br>Thank you</div>
       </main>`;
     }).join('');
-    w.document.open();
-    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title> </title><style>
+    printDocument.open();
+    printDocument.write(`<!doctype html><html><head><meta charset="utf-8"><title> </title><style>
       @page{size:80mm 85mm;margin:0}
       *{box-sizing:border-box}
       html,body{width:80mm!important;margin:0!important;padding:0!important;background:#fff!important;color:#000!important;font-family:Arial,Helvetica,sans-serif!important;overflow:visible!important}
@@ -783,8 +800,20 @@ const HostelList: React.FC = () => {
       .next-page{break-after:page;page-break-after:always}
       @media screen{body{margin:10px auto!important}.bill{border:1px solid #ddd;padding:3mm}}
       @media print{@page{size:80mm 85mm;margin:0}html,body{width:80mm!important;margin:0!important;padding:0!important}.bill{width:72mm;margin:0 auto;padding:1.2mm 0}.next-page{break-after:page;page-break-after:always}}
-    </style></head><body>${pages}<script>window.onload=function(){setTimeout(function(){window.focus();window.print();},200)};</script></body></html>`);
-    w.document.close();
+    </style></head><body>${pages}</body></html>`);
+    printDocument.close();
+    const cleanupPrintFrame = () => window.setTimeout(() => printFrame.remove(), 1000);
+    printWindow.onafterprint = cleanupPrintFrame;
+    window.setTimeout(() => {
+      try {
+        printWindow.focus();
+        printWindow.print();
+        window.setTimeout(cleanupPrintFrame, 60000);
+      } catch {
+        printFrame.remove();
+        toast.error('Unable to open the print dialog.');
+      }
+    }, 300);
   };
 
   const printReceipt = () => window.print();
