@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FiDownload, FiFileText, FiPrinter, FiRefreshCw, FiHome, FiUsers, FiDollarSign, FiCheckCircle } from 'react-icons/fi';
 import { toast } from 'react-toastify';
 import api from '../../api/axios';
@@ -73,7 +73,7 @@ const ExamTable = ({ rows }: { rows: any[] }) => (
   </tr>)}</tbody></table>
 );
 
-const UniformTable = ({ rows }: { rows: any[] }) => (
+const UniformTable = ({ rows }: { rows: any[] }) =>  (
   <table className="report-table uniform-report-table"><thead><tr>
     {['#', 'Student Name', 'Student ID', 'Course', 'Batch', 'Year', 'Took Uniform?', 'No. of Sets', 'Price / Set', 'Total Amount', 'Amount Paid', 'Balance', 'Status'].map(h => <th key={h}>{h}</th>)}
   </tr></thead><tbody>{rows.map((r, i) => {
@@ -99,16 +99,22 @@ const ReportsPage: React.FC = () => {
   const [reportYear, setReportYear] = useState(currentAcademicStart());
   const [hostelMonth] = useState(reportMonthValue(new Date()));
   const [hostelStudentYear, setHostelStudentYear] = useState<1 | 2 | 'overall'>('overall');
+  const requestSequence = useRef(0);
 
   const load = async () => {
+    const requestId = ++requestSequence.current;
     setLoading(true);
     try {
       const r = await api.get(endpoints[type], { params: type === 'hostel' ? { year: reportYear, period_month: hostelMonth } : { year: reportYear } });
-      setRows(r.data.data || []);
+      if (requestId === requestSequence.current) setRows(r.data.data || []);
     } catch (err: any) {
-      toast.error(err.response?.data?.message || `Failed to load ${labels[type]}`);
-      setRows([]);
-    } finally { setLoading(false); }
+      if (requestId === requestSequence.current) {
+        toast.error(err.response?.data?.message || `Failed to load ${labels[type]}`);
+        setRows([]);
+      }
+    } finally {
+      if (requestId === requestSequence.current) setLoading(false);
+    }
   };
 
   useEffect(() => { load(); }, [type, reportYear, hostelMonth]);
@@ -180,7 +186,7 @@ const ReportsPage: React.FC = () => {
     const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `${type}-report.csv`; a.click(); URL.revokeObjectURL(url);
   };
 
-  const table = type === 'enrollment' ? <EnrollmentTable rows={rows} /> : type === 'hostel' ? <HostelTable rows={visibleRows.filter(r => Number(r.balance_due || 0) > 0)} /> : type === 'exam-fee' ? <ExamTable rows={rows} /> : <UniformTable rows={rows} />;
+  const table = type === 'enrollment' ? <EnrollmentTable rows={rows} /> : type === 'hostel' ? <HostelTable rows={visibleRows} /> : type === 'exam-fee' ? <ExamTable rows={rows} /> : <UniformTable rows={rows} />;
 
   const hostelReportView = (
     <div className="hostel-report-page report-print-area">
@@ -243,19 +249,19 @@ const ReportsPage: React.FC = () => {
 
       <section className="hostel-report-breakdown hostel-report-outstanding">
         <div className="hostel-report-breakdown-heading">
-          <div><h2>{hostelStudentYear === 'overall' ? 'Outstanding Students' : `${hostelStudentYear === 1 ? '1st Year' : '2nd Year'} · Outstanding Students`}</h2><p>Students with pending hostel or mess fee for the selected reporting period</p></div>
+          <div><h2>{hostelStudentYear === 'overall' ? 'Hostel Students' : `${hostelStudentYear === 1 ? '1st Year' : '2nd Year'} · Hostel Students`}</h2><p>All active hostel students for the selected reporting period, including students with no outstanding balance</p></div>
           <div className="hostel-report-actions">
             <button className="btn btn-secondary" onClick={exportCsv} disabled={!visibleRows.length}><FiDownload /> Export CSV</button>
             <button className="btn btn-secondary" onClick={() => window.print()} disabled={!visibleRows.length}><FiPrinter /> Print</button>
           </div>
         </div>
-        {loading ? <div className="empty-state">Loading hostel report…</div> : visibleRows.filter(row => Number(row.balance_due || 0) > 0).length === 0 ? (
-          <div className="hostel-report-empty"><FiCheckCircle /><strong>No outstanding payments</strong><span>There are no pending hostel fees for this selection.</span></div>
+        {loading ? <div className="empty-state">Loading hostel report…</div> : visibleRows.length === 0 ? (
+          <div className="hostel-report-empty"><FiCheckCircle /><strong>No hostel students found</strong><span>There are no active hostel students for this selection.</span></div>
         ) : (
           <div className="hostel-report-table-scroll">
             <table className="hostel-report-data-table hostel-report-students-table">
               <thead><tr><th>#</th><th>Student ID</th><th>Student name</th><th>Year</th><th>Course / Batch</th><th>Admission date</th><th className="numeric">Hostel fee</th><th className="numeric">Mess fee</th><th className="numeric">Total fee</th><th className="numeric">Paid</th><th className="numeric">Outstanding</th><th className="numeric">Months pending</th></tr></thead>
-              <tbody>{visibleRows.filter(row => Number(row.balance_due || 0) > 0).map((row, index) => {
+              <tbody>{visibleRows.map((row, index) => {
                 const year = studentYearNumber(row);
                 const suffix = year === 1 ? 'st' : year === 2 ? 'nd' : 'th';
                 return <tr key={row.hostel_record_id}>

@@ -79,9 +79,16 @@ router.get('/enrollment', async (req: AuthRequest, res: Response) => {
       LEFT JOIN courses c ON c.id=e.course_id
       LEFT JOIN course_categories cc ON cc.id=c.category_id
       LEFT JOIN batches b ON b.id=e.batch_id
-      WHERE COALESCE(e.enrolled_at::date, s.admission_date, s.created_at::date) BETWEEN $1::date AND $2::date
+      WHERE (
+        CASE
+          WHEN COALESCE(b.batch_name, '') ~ '^20[0-9]{2}[[:space:]]*[-–/][[:space:]]*20[0-9]{2}$'
+            THEN substring(b.batch_name FROM '^(20[0-9]{2})')::int
+          ELSE EXTRACT(YEAR FROM COALESCE(e.enrolled_at::date, s.admission_date, s.created_at::date))::int
+            - CASE WHEN EXTRACT(MONTH FROM COALESCE(e.enrolled_at::date, s.admission_date, s.created_at::date)) < 4 THEN 1 ELSE 0 END
+        END
+      ) = $1::int
       ORDER BY e.enrolled_at DESC, e.id DESC
-    `, [academicYearRange(req.query.year).from, academicYearRange(req.query.year).to]);
+    `, [academicYearRange(req.query.year).startYear]);
     res.json({ success: true, data: result.rows });
   } catch (err) {
     console.error('GET /reports/enrollment error:', err);
@@ -191,33 +198,8 @@ router.get('/hostel', async (req: AuthRequest, res: Response) => {
       ) fp ON TRUE
       WHERE LOWER(COALESCE(s.accommodation_type,''))='hostel'
         AND LOWER(COALESCE(s.status,'')) <> 'discontinued'
-        AND (
-          EXISTS (
-            SELECT 1 FROM hostel_fee_schedules fs
-            WHERE fs.hostel_record_id=hr.id AND fs.deleted_at IS NULL
-              AND fs.start_date <= $2::date AND fs.end_date > $1::date
-          )
-          OR EXISTS (
-            SELECT 1 FROM hostel_fee_periods hfp_month
-            WHERE hfp_month.hostel_record_id=hr.id
-              AND COALESCE(hfp_month.is_deleted,FALSE)=FALSE
-              AND hfp_month.start_date <= $2::date AND hfp_month.end_date > $1::date
-          )
-          OR (
-            -- Keep an unscheduled hostel student visible only in their
-            -- admission month; subsequent months require an explicit schedule.
-            NOT EXISTS (
-              SELECT 1 FROM hostel_fee_schedules fs_unscheduled
-              WHERE fs_unscheduled.hostel_record_id=hr.id AND fs_unscheduled.deleted_at IS NULL
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM hostel_fee_periods fp_unscheduled
-              WHERE fp_unscheduled.hostel_record_id=hr.id
-            )
-            AND date_trunc('month', COALESCE(s.admission_date, s.created_at::date))
-                = date_trunc('month', $1::date)
-          )
-        )
+      -- Include every active hostel student, even when no fee schedule has
+      -- been created yet. Students with no charges naturally show zero due.
       ORDER BY s.full_name ASC
     `, [from, to]);
     res.json({ success: true, data: result.rows, period: { period_from: from, period_to: to } });
@@ -244,9 +226,16 @@ router.get('/exam-fee', async (req: AuthRequest, res: Response) => {
       LEFT JOIN courses c ON c.id=s.course_id
       LEFT JOIN batches b ON b.id=s.batch_id
       WHERE s.status != 'discontinued'
-        AND COALESCE(s.admission_date, s.created_at::date) BETWEEN $1::date AND $2::date
+        AND (
+          CASE
+            WHEN COALESCE(b.batch_name, '') ~ '^20[0-9]{2}[[:space:]]*[-–/][[:space:]]*20[0-9]{2}$'
+              THEN substring(b.batch_name FROM '^(20[0-9]{2})')::int
+            ELSE EXTRACT(YEAR FROM COALESCE(s.admission_date, s.created_at::date))::int
+              - CASE WHEN EXTRACT(MONTH FROM COALESCE(s.admission_date, s.created_at::date)) < 4 THEN 1 ELSE 0 END
+          END
+        ) = $1::int
       ORDER BY s.full_name ASC
-    `, [academicYearRange(req.query.year).from, academicYearRange(req.query.year).to]);
+    `, [academicYearRange(req.query.year).startYear]);
     res.json({ success: true, data: result.rows });
   } catch (err) {
     console.error('GET /reports/exam-fee error:', err);
@@ -279,12 +268,19 @@ router.get('/uniform', async (req: AuthRequest, res: Response) => {
       LEFT JOIN courses c ON c.id=s.course_id
       LEFT JOIN batches b ON b.id=s.batch_id
       WHERE s.status != 'discontinued'
-        AND COALESCE(s.admission_date, s.created_at::date) BETWEEN $1::date AND $2::date
+        AND (
+          CASE
+            WHEN COALESCE(b.batch_name, '') ~ '^20[0-9]{2}[[:space:]]*[-–/][[:space:]]*20[0-9]{2}$'
+              THEN substring(b.batch_name FROM '^(20[0-9]{2})')::int
+            ELSE EXTRACT(YEAR FROM COALESCE(s.admission_date, s.created_at::date))::int
+              - CASE WHEN EXTRACT(MONTH FROM COALESCE(s.admission_date, s.created_at::date)) < 4 THEN 1 ELSE 0 END
+          END
+        ) = $1::int
         AND (su.status = 'received' OR s.uniform_received = true OR EXISTS (
           SELECT 1 FROM payments p WHERE p.student_id=s.id AND p.payment_type='uniform' AND p.status='verified'
         ))
       ORDER BY s.full_name ASC
-    `, [academicYearRange(req.query.year).from, academicYearRange(req.query.year).to]);
+    `, [academicYearRange(req.query.year).startYear]);
     res.json({ success: true, data: result.rows });
   } catch (err) {
     console.error('GET /reports/uniform error:', err);
