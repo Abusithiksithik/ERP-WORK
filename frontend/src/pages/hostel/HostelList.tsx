@@ -106,16 +106,14 @@ const monthLabel = (value: string) => {
   return new Date(year, month - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
 };
 const academicStartYear = (d = new Date()) => d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
-const academicYearOptions = () => {
-  const current = academicStartYear();
-  return Array.from({ length: Math.max(3, current - 2025 + 2) }, (_, i) => 2025 + i);
+const monthsFromJoiningToCurrent = (joiningDate: string | null | undefined, currentMonth: string) => {
+  const start = joiningDate ? joiningDate.slice(0, 7) : currentMonth;
+  if (!/^\d{4}-\d{2}$/.test(start) || start > currentMonth) return [];
+  const [startYear, startMonth] = start.split('-').map(Number);
+  const [endYear, endMonth] = currentMonth.split('-').map(Number);
+  const count = (endYear - startYear) * 12 + endMonth - startMonth + 1;
+  return Array.from({ length: Math.max(0, count) }, (_, index) => monthValue(new Date(startYear, startMonth - 1 + index, 1)));
 };
-const academicYearLabel = (startYear: number) => `${startYear}-${startYear + 1}`;
-const monthsForAcademicYear = (startYear: number) => Array.from({ length: 12 }, (_, i) => {
-  const monthDate = new Date(startYear, 3 + i, 1);
-  return monthValue(monthDate);
-});
-const monthOptions = () => academicYearOptions().flatMap(year => monthsForAcademicYear(year));
 const studentAcademicYear = (student: HostelStudent): string => {
   // Derive the year from the existing batch range (e.g. 2025-2027).
   const batch = String(student.batch_name || '').match(/(20\d{2})\s*[-–/]\s*(20\d{2})/);
@@ -276,6 +274,7 @@ const HostelList: React.FC = () => {
   const [periodMonth, setPeriodMonth] = useState(monthValue(new Date()));
   const [billDrafts, setBillDrafts] = useState<Record<number, { hostel_fee: string; mess_fee: string }>>({});
   const [billingStudentId, setBillingStudentId] = useState('');
+  const [billingYearFilter, setBillingYearFilter] = useState('all');
   const [billingFees, setBillingFees] = useState({ hostel_fee: '', mess_fee: '' });
   const [outstandingRows, setOutstandingRows] = useState<Record<number, HostelStudent>>({});
   const [outstandingMonths, setOutstandingMonths] = useState<Record<number, string>>({});
@@ -340,16 +339,29 @@ const HostelList: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
-  const totalStudents = students.length;
-  const totalFee = useMemo(() => students.reduce((s, r) => s + r.cumulative_total_fee, 0), [students]);
+  const billingStudent = billingStudentId ? students.find(s => String(s.hostel_record_id) === billingStudentId) || null : null;
+  const billingYearStudents = students.filter(s => billingYearFilter === 'all' || studentAcademicYear(s) === billingYearFilter);
+  const billingVisibleStudents = billingYearStudents.filter(s => !billingStudentId || String(s.hostel_record_id) === billingStudentId);
+  const dashboardStudents = hostelTab === 'billing' ? billingVisibleStudents : students;
+  const totalStudents = dashboardStudents.length;
+  const totalFee = useMemo(() => dashboardStudents.reduce((s, r) => s + r.cumulative_total_fee, 0), [dashboardStudents]);
   const tillMonthLabel = useMemo(() => { const [year, month] = periodMonth.split('-').map(Number); return `${new Date(year, month - 1, 1).toLocaleString('en-IN', { month: 'long' })} ${year}`; }, [periodMonth]);
-  const totalPaid = useMemo(() => students.reduce((s, r) => s + r.paid_amount, 0), [students]);
-  const totalPending = useMemo(() => students.reduce((s, r) => s + r.pending_balance, 0), [students]);
-  const billingStudent = students.find(s => String(s.hostel_record_id) === billingStudentId) || students[0] || null;
+  const totalPaid = useMemo(() => dashboardStudents.reduce((s, r) => s + r.paid_amount, 0), [dashboardStudents]);
+  const totalPending = useMemo(() => dashboardStudents.reduce((s, r) => s + r.pending_balance, 0), [dashboardStudents]);
   // Only students with an actually raised, non-zero bill for the selected month are printable.
-  const raisedBillStudents = students.filter(s => Boolean(s.period_id) && s.total_fee > 0);
+  const raisedBillStudents = billingVisibleStudents.filter(s => Boolean(s.period_id) && s.total_fee > 0);
   const selectedBillPrintStudents = raisedBillStudents.filter(s => selectedBillPrintIds.includes(s.hostel_record_id));
-  const billingMonthOptions = monthOptions().filter(m => m <= currentMonth && (!billingStudent?.joining_date || m >= billingStudent.joining_date.slice(0, 7)));
+  // The month selector starts at the selected student's joining month. For All Students,
+  // start at the earliest joining month in the currently selected year group.
+  const billingMonthStart = billingStudent?.joining_date
+    ? billingStudent.joining_date.slice(0, 7)
+    : billingYearStudents.map(s => s.joining_date?.slice(0, 7)).filter((v): v is string => Boolean(v)).sort()[0];
+  const billingMonthOptions = monthsFromJoiningToCurrent(billingMonthStart, currentMonth);
+  useEffect(() => {
+    if (billingMonthOptions.length && !billingMonthOptions.includes(periodMonth)) {
+      setPeriodMonth(billingMonthOptions[billingMonthOptions.length - 1]);
+    }
+  }, [billingStudentId, billingYearFilter, billingMonthOptions.join(','), periodMonth]);
   const submitSelectedBill = () => {
     const student = billingStudent;
     if (!student) { toast.error('Select a student first'); return; }
@@ -895,15 +907,21 @@ const HostelList: React.FC = () => {
         </div>
 
         {hostelTab === 'billing' && !loading && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 14, alignItems: 'end', padding: 16, margin: '16px 0', border: '1px solid var(--border-color, rgba(148,163,184,0.18))', borderRadius: 14, background: 'rgba(99,102,241,0.045)' }}>
+          <label style={{ display: 'grid', gap: 7, fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>Academic Year
+            <select className="form-control" value={billingYearFilter} onChange={e => { setBillingYearFilter(e.target.value); setBillingStudentId(''); setBillingFees({ hostel_fee: '', mess_fee: '' }); }}>
+              <option value="all">All Years</option><option value="1st Year">1st Year</option><option value="2nd Year">2nd Year</option>
+            </select>
+          </label>
           <label style={{ display: 'grid', gap: 7, fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>Student
-            <select className="form-control" value={billingStudent ? String(billingStudent.hostel_record_id) : ''} onChange={e => {
+            <select className="form-control" value={billingStudentId} onChange={e => {
               const nextStudent = students.find(s => String(s.hostel_record_id) === e.target.value);
               setBillingStudentId(e.target.value);
               setBillingFees({ hostel_fee: '', mess_fee: '' });
               const joinedMonth = nextStudent?.joining_date?.slice(0, 7);
               if (joinedMonth && periodMonth < joinedMonth) setPeriodMonth(joinedMonth);
             }}>
-              {students.map(s => <option key={s.hostel_record_id} value={s.hostel_record_id}>{s.full_name} ({s.student_code})</option>)}
+              <option value="">All students</option>
+              {billingYearStudents.map(s => <option key={s.hostel_record_id} value={s.hostel_record_id}>{s.full_name} ({s.student_code})</option>)}
             </select>
           </label>
           <label style={{ display: 'grid', gap: 7, fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>Raise bill for
@@ -922,13 +940,13 @@ const HostelList: React.FC = () => {
           </button>
         </div>}
 
-        {loading ? <div style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)' }}>Loading students...</div> : students.filter(st => hostelTab !== 'outstanding' || st.pending_balance > 0).length === 0 ? (
+        {loading ? <div style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)' }}>Loading students...</div> : (hostelTab === 'billing' ? billingVisibleStudents : students.filter(st => hostelTab !== 'outstanding' || st.pending_balance > 0)).length === 0 ? (
           <div className="empty-state"><div className="empty-state-icon">🏠</div><h3>{hostelTab === 'outstanding' ? 'No Outstanding Fees for this month' : 'No Hostel Students'}</h3><p>Students whose Accommodation Type is set to Hostel will appear here automatically.</p></div>
         ) : (
           <div className="table-container">
             <table>
               <thead><tr><th>Student Name</th><th>Student ID</th><th>Academic Year</th><th>Hostel Fee</th><th>Mess Fee</th><th>Total Fee</th><th>Paid</th><th>Pending</th><th>{hostelTab === 'billing' ? 'Action' : hostelTab === 'outstanding' ? 'Month Navigation' : 'Action'}</th></tr></thead>
-              <tbody>{students.filter(st => hostelTab !== 'outstanding' || st.pending_balance > 0).map(student => {
+              <tbody>{(hostelTab === 'billing' ? billingVisibleStudents : students.filter(st => hostelTab !== 'outstanding' || st.pending_balance > 0)).map(student => {
                 const rowStudent = hostelTab === 'outstanding' ? (outstandingRows[student.hostel_record_id] || student) : student;
                 const rowMonth = outstandingMonths[student.hostel_record_id] || periodMonth;
                 return (
@@ -1374,6 +1392,7 @@ export default HostelList;
 //   const [periodMonth, setPeriodMonth] = useState(monthValue(new Date()));
 //   const [billDrafts, setBillDrafts] = useState<Record<number, { hostel_fee: string; mess_fee: string }>>({});
 //   const [billingStudentId, setBillingStudentId] = useState('');
+//  const [billingYearFilter, setBillingYearFilter] = useState('all');
 //   const [billingFees, setBillingFees] = useState({ hostel_fee: '', mess_fee: '' });
 //   const [outstandingRows, setOutstandingRows] = useState<Record<number, HostelStudent>>({});
 //   const [outstandingMonths, setOutstandingMonths] = useState<Record<number, string>>({});
@@ -1443,11 +1462,17 @@ export default HostelList;
 //   const tillMonthLabel = useMemo(() => { const [year, month] = periodMonth.split('-').map(Number); return `${new Date(year, month - 1, 1).toLocaleString('en-IN', { month: 'long' })} ${year}`; }, [periodMonth]);
 //   const totalPaid = useMemo(() => students.reduce((s, r) => s + r.paid_amount, 0), [students]);
 //   const totalPending = useMemo(() => students.reduce((s, r) => s + r.pending_balance, 0), [students]);
-//   const billingStudent = students.find(s => String(s.hostel_record_id) === billingStudentId) || students[0] || null;
+//   const billingStudent = billingStudentId ? students.find(s => String(s.hostel_record_id) === billingStudentId) || null : null;
+//   const billingVisibleStudents = students.filter(s => (billingYearFilter === 'all' || studentAcademicYear(s) === billingYearFilter) && (!billingStudentId || String(s.hostel_record_id) === billingStudentId));
 //   // Only students with an actually raised, non-zero bill for the selected month are printable.
-//   const raisedBillStudents = students.filter(s => Boolean(s.period_id) && s.total_fee > 0);
+//   const raisedBillStudents = billingVisibleStudents.filter(s => Boolean(s.period_id) && s.total_fee > 0);
 //   const selectedBillPrintStudents = raisedBillStudents.filter(s => selectedBillPrintIds.includes(s.hostel_record_id));
-//   const billingMonthOptions = monthOptions().filter(m => m <= currentMonth && (!billingStudent?.joining_date || m >= billingStudent.joining_date.slice(0, 7)));
+//   // The month selector starts at the selected student's joining month. For All Students,
+//   // start at the earliest joining month in the currently selected year group.
+//   const billingMonthStart = billingStudent?.joining_date
+//     ? billingStudent.joining_date.slice(0, 7)
+//     : billingYearStudents.map(s => s.joining_date?.slice(0, 7)).filter((v): v is string => Boolean(v)).sort()[0];
+//   const billingMonthOptions = monthsFromJoiningToCurrent(billingMonthStart, currentMonth);
 //   const submitSelectedBill = () => {
 //     const student = billingStudent;
 //     if (!student) { toast.error('Select a student first'); return; }
@@ -1939,13 +1964,13 @@ export default HostelList;
 //           </button>
 //         </div>}
 
-//         {loading ? <div style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)' }}>Loading students...</div> : students.filter(st => hostelTab !== 'outstanding' || st.pending_balance > 0).length === 0 ? (
+//         {loading ? <div style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)' }}>Loading students...</div> : (hostelTab === 'billing' ? billingVisibleStudents : students.filter(st => hostelTab !== 'outstanding' || st.pending_balance > 0)).length === 0 ? (
 //           <div className="empty-state"><div className="empty-state-icon">🏠</div><h3>{hostelTab === 'outstanding' ? 'No Outstanding Fees for this month' : 'No Hostel Students'}</h3><p>Students whose Accommodation Type is set to Hostel will appear here automatically.</p></div>
 //         ) : (
 //           <div className="table-container">
 //             <table>
 //               <thead><tr><th>Student Name</th><th>Student ID</th><th>Academic Year</th><th>Hostel Fee</th><th>Mess Fee</th><th>Total Fee</th><th>Paid</th><th>Pending</th><th>{hostelTab === 'billing' ? 'Action' : hostelTab === 'outstanding' ? 'Month Navigation' : 'Action'}</th></tr></thead>
-//               <tbody>{students.filter(st => hostelTab !== 'outstanding' || st.pending_balance > 0).map(student => {
+//               <tbody>{(hostelTab === 'billing' ? billingVisibleStudents : students.filter(st => hostelTab !== 'outstanding' || st.pending_balance > 0)).map(student => {
 //                 const rowStudent = hostelTab === 'outstanding' ? (outstandingRows[student.hostel_record_id] || student) : student;
 //                 const rowMonth = outstandingMonths[student.hostel_record_id] || periodMonth;
 //                 return (

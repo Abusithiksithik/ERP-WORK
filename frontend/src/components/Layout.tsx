@@ -79,6 +79,10 @@ const Layout: React.FC = () => {
       show: isAdmin,
     },
     {
+      to: '/teachers', icon: <FiBookOpen />, label: 'Teachers Master',
+      show: isAdmin,
+    },
+    {
       to: '/exam-fees', icon: <FiFileText />, label: 'Exam Fees',
       show: isAdmin || isIncharge,
     },

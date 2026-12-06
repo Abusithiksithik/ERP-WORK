@@ -24,6 +24,7 @@ import CourseAdd from './pages/courses/CourseAdd';
 import CourseEdit from './pages/courses/CourseEdit';
 import BatchList from './pages/batches/BatchList';
 import HostelList from './pages/hostel/HostelList';
+import TeachersPage from './pages/teachers/TeachersPage';
 import ExamFeeList from './pages/examFees/ExamFeeList';
 import NewAdmissionList from './pages/newAdmission/NewAdmissionList';
 import NewAdmissionAdd from './pages/newAdmission/NewAdmissionAdd';
@@ -115,6 +116,7 @@ function App() {
           {/* Hostel — Admin only */}
           <Route element={<PrivateRoute allowedRoles={ADMIN_ROLES} />}>
             <Route path="/hostel" element={<HostelList />} />
+            <Route path="/teachers" element={<TeachersPage />} />
           </Route>
 
           {/* Exam Fees — Admin, Incharge */}
