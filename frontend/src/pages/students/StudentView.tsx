@@ -197,6 +197,9 @@ const StudentView: React.FC = () => {
     { label: '10th Marksheet', collected: student.cert_10th_collected,  url: (student as any).cert_10th_url },
     { label: '12th Marksheet', collected: student.cert_12th_collected,  url: (student as any).cert_12th_url },
     { label: 'TC / Diploma',   collected: student.cert_diploma_collected, url: (student as any).cert_diploma_url },
+    // Aadhaar is stored as a file asset; show the same collected/not-collected
+    // indicator as the other certificates in the Student Profile preview.
+    { label: 'Aadhaar Card', collected: Boolean((student as any).aadhaar_url), url: (student as any).aadhaar_url },
   ];
 
   const uniformLabel: Record<string, { text: string; color: string; emoji: string }> = {
