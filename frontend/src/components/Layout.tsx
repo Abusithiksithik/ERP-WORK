@@ -59,7 +59,7 @@ const Layout: React.FC = () => {
       show: isAdmin || isIncharge,
     },
     {
-      to: '/students', icon: <FiUsers />, label: 'Course',
+      to: '/students', icon: <FiUsers />, label: 'Student List',
       show: isAdmin || isIncharge || isTeacher,
     },
     {

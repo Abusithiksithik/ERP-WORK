@@ -220,13 +220,28 @@ const StudentView: React.FC = () => {
         </div>
       </div>
 
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12, marginBottom: 18 }}>
+        {[
+          { title: 'Tuition / Book Fees', total: courseFee, paid: totalPaid },
+          { title: 'Hostel Fees', total: Number((student as any).hostel_total_fee || 0), paid: Number((student as any).hostel_paid_amount || 0) },
+          { title: 'Exam Fees', total: Number((student as any).exam_total_fee || 0), paid: Number((student as any).exam_paid_amount || 0) },
+        ].map(fee => (
+          <div className="card" key={fee.title} style={{ padding: 16 }}>
+            <h3 style={{ fontSize: 14, fontWeight: 700, marginBottom: 10 }}>{fee.title}</h3>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Total: {fmt(fee.total)}</div>
+            <div style={{ fontSize: 12, color: 'var(--teal)', marginTop: 4 }}>Paid: {fmt(fee.paid)}</div>
+            <div style={{ fontSize: 12, color: 'var(--red)', marginTop: 4, fontWeight: 700 }}>Pending: {fmt(Math.max(0, fee.total - fee.paid))}</div>
+          </div>
+        ))}
+      </div>
+
       <div style={{ display: 'grid', gridTemplateColumns: '300px 1fr', gap: 20, alignItems: 'start' }}>
         {/* ── Left column ── */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {/* Photo + name */}
           <div className="card" style={{ textAlign: 'center' }}>
             {student.photo_url
-              ? <img src={student.photo_url} alt={student.full_name} style={{ width: 120, height: 120, borderRadius: '50%', objectFit: 'cover', border: '3px solid var(--accent)', margin: '0 auto 16px', display: 'block' }} />
+              ? <img src={student.photo_url} alt={student.full_name} style={{ width: 120, height: 120, minWidth: 120, aspectRatio: '1 / 1', borderRadius: '50%', objectFit: 'cover', objectPosition: 'center', overflow: 'hidden', border: '3px solid var(--accent)', margin: '0 auto 16px', display: 'block' }} />
               : <div style={{ width: 120, height: 120, borderRadius: '50%', background: 'linear-gradient(135deg,var(--accent),var(--teal))', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 48, fontWeight: 800, color: '#fff', margin: '0 auto 16px' }}>
                   {student.full_name.charAt(0)}
                 </div>

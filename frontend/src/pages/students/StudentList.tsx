@@ -42,9 +42,11 @@ const StudentList: React.FC = () => {
   const isAdmin = user?.role === 'super_admin' || user?.role === 'admin';
   const [students, setStudents] = useState<Student[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
+  const batchOptions = ['2025-2027', '2026-2028'];
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filterCourse, setFilterCourse] = useState('');
+  const [filterBatch, setFilterBatch] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
@@ -71,13 +73,14 @@ const StudentList: React.FC = () => {
       const params: any = { page, limit };
       if (search) params.search = search;
       if (filterCourse) params.course_id = filterCourse;
+      if (filterBatch) params.batch_name = filterBatch;
       if (filterStatus) params.status = filterStatus;
       const res = await api.get('/students', { params });
       setStudents(res.data.data);
       setTotal(res.data.total);
     } catch { toast.error('Failed to load students'); }
     finally { setLoading(false); }
-  }, [page, search, filterCourse, filterStatus]);
+  }, [page, search, filterCourse, filterBatch, filterStatus]);
 
   useEffect(() => { fetchStudents(); }, [fetchStudents]);
   useEffect(() => {
@@ -173,12 +176,12 @@ const StudentList: React.FC = () => {
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Course</h1>
+          <h1 className="page-title">Student List</h1>
           <p className="page-subtitle">{total} total candidates</p>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           {isAdmin && <button className="btn btn-secondary" onClick={handleExport}><FiDownload /> Export CSV</button>}
-          {isAdmin && <Link to="/students/add" className="btn btn-primary"><FiPlus /> Add Course</Link>}
+          {isAdmin && <Link to="/students/add" className="btn btn-primary"><FiPlus /> Add Student</Link>}
         </div>
       </div>
 
@@ -197,6 +200,10 @@ const StudentList: React.FC = () => {
             <option value="">All Courses</option>
             {courses.map(c => <option key={c.id} value={c.id}>{c.course_name}</option>)}
           </select>
+          <select className="form-control filter-select" value={filterBatch} onChange={e => { setFilterBatch(e.target.value); setPage(1); }}>
+            <option value="">All Batches</option>
+            {batchOptions.map(batch => <option key={batch} value={batch}>{batch}</option>)}
+          </select>
           <select className="form-control filter-select" value={filterStatus} onChange={e => { setFilterStatus(e.target.value); setPage(1); }}>
             <option value="">All Status</option>
             <option value="active">Active</option>
@@ -208,8 +215,8 @@ const StudentList: React.FC = () => {
         ) : students.length === 0 ? (
           <div className="empty-state">
             <div className="empty-state-icon">👥</div>
-            <h3>No Candidates Found</h3>
-            <p>Add your first candidate to get started.</p>
+            <h3>No Students Found</h3>
+            <p>Add your first student to get started.</p>
           </div>
         ) : (
           <div className="table-container">

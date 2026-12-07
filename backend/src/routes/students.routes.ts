@@ -31,7 +31,7 @@ function validateStudentInput(body: any): string | null {
 // ── GET /api/students ──────────────────────────────────────────
 router.get('/', authorize('super_admin', 'admin', 'incharge', 'teacher'), async (req: AuthRequest, res: Response) => {
   try {
-    const { search, course_id, batch_id, status, page = '1', limit = '20' } = req.query;
+    const { search, course_id, batch_id, batch_name, status, page = '1', limit = '20' } = req.query;
     const offset = (parseInt(page as string) - 1) * parseInt(limit as string);
     let q = `SELECT s.*, c.course_name, b.batch_name
              FROM students s
@@ -45,6 +45,7 @@ router.get('/', authorize('super_admin', 'admin', 'incharge', 'teacher'), async 
     }
     if (course_id) { params.push(course_id); q += ` AND s.course_id=$${params.length}`; }
     if (batch_id)  { params.push(batch_id);  q += ` AND s.batch_id=$${params.length}`;  }
+    if (batch_name) { params.push(batch_name); q += ` AND b.batch_name=$${params.length}`; }
     if (status)    { params.push(status);    q += ` AND s.status=$${params.length}`;    }
     else           { q += " AND s.status != 'discontinued'"; }
 
@@ -408,7 +409,12 @@ router.get('/:id', authorize('super_admin', 'admin', 'incharge', 'teacher', 'stu
       `SELECT s.*,
               c.course_name, c.fee_amount AS course_fee_amount, c.is_free AS course_is_free,
               cc.category_name AS master_course_name,
-              b.batch_name, b.start_date AS batch_start_date, b.end_date AS batch_end_date
+              b.batch_name, b.start_date AS batch_start_date, b.end_date AS batch_end_date,
+              COALESCE((SELECT SUM(COALESCE(hfp.hostel_fee,0)+COALESCE(hfp.mess_fee,0)) FROM hostel_records hr JOIN hostel_fee_periods hfp ON hfp.hostel_record_id=hr.id WHERE hr.student_id=s.id),0) AS hostel_total_fee,
+              COALESCE((SELECT SUM(hp.amount) FROM hostel_records hr JOIN hostel_payments hp ON hp.hostel_record_id=hr.id WHERE hr.student_id=s.id),0) AS hostel_paid_amount,
+              COALESCE((SELECT SUM(GREATEST(COALESCE(efr.exam_fee,0)-COALESCE(efr.discount,0),0)) FROM exam_fee_records efr WHERE efr.student_id=s.id),0) AS exam_total_fee,
+              COALESCE((SELECT SUM(COALESCE(efr.paid_amount,0)) FROM exam_fee_records efr WHERE efr.student_id=s.id),0) AS exam_paid_amount,
+              (SELECT '/api/files/' || fa.id::text FROM file_assets fa WHERE fa.category='student_aadhaar_' || s.id::text ORDER BY fa.created_at DESC LIMIT 1) AS aadhaar_url
        FROM students s
        LEFT JOIN courses c  ON c.id  = s.course_id
        LEFT JOIN course_categories cc ON cc.id = c.category_id
@@ -867,6 +873,20 @@ router.delete('/:id', authorize('super_admin', 'admin'), async (req: AuthRequest
   } catch (err) {
     console.error(err);
     res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+// ── POST /api/students/:id/aadhaar ─────────────────────────────────────
+router.post('/:id/aadhaar', authorize('super_admin', 'admin'), uploadCertificate.single('file'), async (req: AuthRequest, res: Response) => {
+  try {
+    if (!req.file) { res.status(400).json({ success: false, message: 'Select an Aadhaar document first' }); return; }
+    const exists = await query('SELECT id FROM students WHERE id=$1', [req.params.id]);
+    if (!exists.rows.length) { res.status(404).json({ success: false, message: 'Student not found' }); return; }
+    const asset = await storeAsset(req.file, `student_aadhaar_${req.params.id}`);
+    res.json({ success: true, url: asset.url });
+  } catch (err) {
+    console.error('Aadhaar upload failed:', err);
+    res.status(500).json({ success: false, message: 'Aadhaar upload failed' });
   }
 });
 

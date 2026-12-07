@@ -34,6 +34,7 @@ const StudentEdit: React.FC = () => {
   const cert10Ref  = useRef<HTMLInputElement>(null);
   const cert12Ref  = useRef<HTMLInputElement>(null);
   const certDipRef = useRef<HTMLInputElement>(null);
+  const aadhaarRef = useRef<HTMLInputElement>(null);
   const consentImgRef   = useRef<HTMLInputElement>(null);
   const consentPdfRef   = useRef<HTMLInputElement>(null);
   const consentVideoRef = useRef<HTMLInputElement>(null);
@@ -47,6 +48,8 @@ const StudentEdit: React.FC = () => {
   const [pageLoading, setPageLoading] = useState(true);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [form, setForm] = useState<any>({});
+  const [aadhaarFile, setAadhaarFile] = useState<File | null>(null);
+  const [existingAadhaarUrl, setExistingAadhaarUrl] = useState<string | null>(null);
   const [certFiles, setCertFiles] = useState<Record<string, CertFile>>({
     '10th':    { file: null, preview: null },
     '12th':    { file: null, preview: null },
@@ -120,6 +123,7 @@ const StudentEdit: React.FC = () => {
         } catch { /* uniform details are optional */ }
 
         if (s.photo_url) setPhotoPreview(s.photo_url);
+        setExistingAadhaarUrl(s.aadhaar_url || null);
         setCertFiles({
           '10th':    { file: null, preview: s.cert_10th_url    || null, existingUrl: s.cert_10th_url },
           '12th':    { file: null, preview: s.cert_12th_url    || null, existingUrl: s.cert_12th_url },
@@ -256,6 +260,11 @@ const StudentEdit: React.FC = () => {
       if ((form as any).uniform_received && uniformPayment && Number(uniformPayment) > 0) {
         const amount = uniformFee(uniformYear, uniformSetCount);
         await api.post(`/student-materials/uniform/${id}/receive`, { uniform_year: uniformYear, set_count: uniformSetCount, amount });
+      }
+
+      if (aadhaarFile) {
+        const afd = new FormData(); afd.append('file', aadhaarFile);
+        await api.post(`/students/${id}/aadhaar`, afd, { headers: { 'Content-Type': 'multipart/form-data' } });
       }
 
       // Upload new consent files if changed
@@ -614,6 +623,16 @@ const StudentEdit: React.FC = () => {
               {existingConsentVideo && !consentVideoFile && <div style={{ fontSize: 11, color: 'var(--amber)', marginTop: 6, fontWeight: 600 }}>🎬 Video on file</div>}
               {consentVideoFile && <div style={{ fontSize: 11, color: 'var(--amber)', marginTop: 6, fontWeight: 600, wordBreak: 'break-all' }}>✓ {consentVideoFile.name}</div>}
             </div>
+          </div>
+        </div>
+
+        <div className="card" style={{ marginTop: 18 }}>
+          <h3 className="section-heading">🪪 Aadhaar Card</h3>
+          <input ref={aadhaarRef} type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" style={{ display: 'none' }} onChange={e => setAadhaarFile(e.target.files?.[0] || null)} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => aadhaarRef.current?.click()}><FiUpload /> {aadhaarFile ? 'Change Aadhaar File' : existingAadhaarUrl ? 'Replace Aadhaar File' : 'Upload Aadhaar Card'}</button>
+            {aadhaarFile && <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{aadhaarFile.name}</span>}
+            {!aadhaarFile && existingAadhaarUrl && <a href={existingAadhaarUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)', fontSize: 12 }}><FiFileText /> View existing Aadhaar</a>}
           </div>
         </div>
 
