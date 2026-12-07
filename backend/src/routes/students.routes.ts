@@ -414,7 +414,8 @@ router.get('/:id', authorize('super_admin', 'admin', 'incharge', 'teacher', 'stu
               COALESCE((SELECT SUM(hp.amount) FROM hostel_records hr JOIN hostel_payments hp ON hp.hostel_record_id=hr.id WHERE hr.student_id=s.id),0) AS hostel_paid_amount,
               COALESCE((SELECT SUM(GREATEST(COALESCE(efr.exam_fee,0)-COALESCE(efr.discount,0),0)) FROM exam_fee_records efr WHERE efr.student_id=s.id),0) AS exam_total_fee,
               COALESCE((SELECT SUM(COALESCE(efr.paid_amount,0)) FROM exam_fee_records efr WHERE efr.student_id=s.id),0) AS exam_paid_amount,
-              (SELECT '/api/files/' || fa.id::text FROM file_assets fa WHERE fa.category='student_aadhaar_' || s.id::text ORDER BY fa.created_at DESC LIMIT 1) AS aadhaar_url
+              (SELECT '/api/files/' || fa.id::text FROM file_assets fa WHERE fa.category='student_aadhaar_' || s.id::text ORDER BY fa.created_at DESC LIMIT 1) AS aadhaar_url,
+              (SELECT '/api/files/' || fa.id::text FROM file_assets fa WHERE fa.category='student_community_certificate_' || s.id::text ORDER BY fa.created_at DESC LIMIT 1) AS community_certificate_url
        FROM students s
        LEFT JOIN courses c  ON c.id  = s.course_id
        LEFT JOIN course_categories cc ON cc.id = c.category_id
@@ -887,6 +888,20 @@ router.post('/:id/aadhaar', authorize('super_admin', 'admin'), uploadCertificate
   } catch (err) {
     console.error('Aadhaar upload failed:', err);
     res.status(500).json({ success: false, message: 'Aadhaar upload failed' });
+  }
+});
+
+// ── POST /api/students/:id/community-certificate ───────────────────────
+router.post('/:id/community-certificate', authorize('super_admin', 'admin'), uploadCertificate.single('file'), async (req: AuthRequest, res: Response) => {
+  try {
+    if (!req.file) { res.status(400).json({ success: false, message: 'Select a community certificate first' }); return; }
+    const exists = await query('SELECT id FROM students WHERE id=$1', [req.params.id]);
+    if (!exists.rows.length) { res.status(404).json({ success: false, message: 'Student not found' }); return; }
+    const asset = await storeAsset(req.file, `student_community_certificate_${req.params.id}`);
+    res.json({ success: true, url: asset.url });
+  } catch (err) {
+    console.error('Community certificate upload failed:', err);
+    res.status(500).json({ success: false, message: 'Community certificate upload failed' });
   }
 });
 

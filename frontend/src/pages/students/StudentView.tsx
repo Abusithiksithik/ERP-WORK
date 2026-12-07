@@ -55,6 +55,7 @@ const StudentView: React.FC = () => {
   const [materials, setMaterials] = useState<StudentMaterial[]>([]);
   const [uniform, setUniform] = useState<UniformStatus | null>(null);
   const [loading, setLoading] = useState(true);
+  const [showPhotoPreview, setShowPhotoPreview] = useState(false);
 
   // Material modal
   const [showMaterialModal, setShowMaterialModal] = useState(false);
@@ -241,7 +242,7 @@ const StudentView: React.FC = () => {
           {/* Photo + name */}
           <div className="card" style={{ textAlign: 'center' }}>
             {student.photo_url
-              ? <img src={student.photo_url} alt={student.full_name} style={{ width: 120, height: 120, minWidth: 120, aspectRatio: '1 / 1', borderRadius: '50%', objectFit: 'cover', objectPosition: 'center', overflow: 'hidden', border: '3px solid var(--accent)', margin: '0 auto 16px', display: 'block' }} />
+              ? <button type="button" onClick={() => setShowPhotoPreview(true)} aria-label="View student photo" style={{ display: 'block', padding: 0, border: 0, background: 'transparent', borderRadius: '50%', margin: '0 auto 16px', cursor: 'zoom-in' }}><img src={student.photo_url} alt={student.full_name} style={{ width: 120, height: 120, minWidth: 120, aspectRatio: '1 / 1', borderRadius: '50%', objectFit: 'cover', objectPosition: 'center', overflow: 'hidden', border: '3px solid var(--accent)', display: 'block' }} /></button>
               : <div style={{ width: 120, height: 120, borderRadius: '50%', background: 'linear-gradient(135deg,var(--accent),var(--teal))', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 48, fontWeight: 800, color: '#fff', margin: '0 auto 16px' }}>
                   {student.full_name.charAt(0)}
                 </div>
@@ -698,6 +699,12 @@ const StudentView: React.FC = () => {
               </form>
             )}
           </div>
+        </div>
+      )}
+      {showPhotoPreview && student?.photo_url && (
+        <div onClick={() => setShowPhotoPreview(false)} role="presentation" style={{ position: 'fixed', inset: 0, zIndex: 2000, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, cursor: 'zoom-out' }}>
+          <button type="button" aria-label="Close photo preview" onClick={() => setShowPhotoPreview(false)} style={{ position: 'absolute', top: 24, right: 28, border: 0, background: 'rgba(255,255,255,0.15)', color: '#fff', borderRadius: 999, width: 42, height: 42, fontSize: 26, cursor: 'pointer' }}>×</button>
+          <img src={student.photo_url} alt={student.full_name} onClick={e => e.stopPropagation()} style={{ width: 'min(78vw, 78vh, 520px)', height: 'min(78vw, 78vh, 520px)', borderRadius: '50%', objectFit: 'cover', border: '4px solid #fff', boxShadow: '0 12px 50px rgba(0,0,0,0.5)' }} />
         </div>
       )}
     </div>
