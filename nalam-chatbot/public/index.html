@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#102a43">
+  <title>Nalam Academy Assistant</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <section id="loginView" class="login-card">
+      <div class="brand-mark">N</div>
+      <p class="eyebrow">NALAM ACADEMY</p>
+      <h1>Academy Assistant</h1>
+      <p class="muted">Sign in with your existing ERP account.</p>
+      <form id="loginForm">
+        <label for="email">ERP email</label>
+        <input id="email" name="email" type="email" autocomplete="username" required maxlength="150">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="200">
+        <button class="primary" type="submit">Sign in</button>
+        <p id="loginError" class="error" role="alert"></p>
+      </form>
+      <p class="tiny-note">Read-only Academy assistant. Access follows your ERP account role.</p>
+    </section>
+
+    <section id="chatView" class="chat-card" hidden>
+      <header class="topbar">
+        <div class="brand-mark small">N</div>
+        <div class="top-title"><p class="eyebrow">NALAM ACADEMY</p><h1>Assistant</h1></div>
+        <div class="user-box"><span id="userName"></span><button id="logoutButton" class="ghost" type="button">Sign out</button></div>
+      </header>
+      <div class="intro">
+        <h2>How can I help?</h2>
+        <p>Ask about Academy students, fees, pending balances, or courses.</p>
+        <div class="chips">
+          <button type="button" data-question="Hi">Hi</button>
+          <button type="button" data-question="What is today's date?">Today's date</button>
+          <button type="button" data-question="What time is it now?">Current time</button>
+          <button type="button" data-question="Show all courses">Course list</button>
+          <button type="button" data-question="How many students are there?">Student count</button>
+          <button type="button" data-question="Show students with pending fees">Pending fee list</button>
+        </div>
+      </div>
+      <div id="messages" class="messages" aria-live="polite">
+        <div class="message bot"><div class="bubble">Hello! I can help with Nalam Academy student, fee, and course information.</div></div>
+      </div>
+      <form id="chatForm" class="composer">
+        <input id="question" type="text" maxlength="300" placeholder="Ask an Academy-related question..." autocomplete="off" required>
+        <button class="primary send" type="submit">Send</button>
+      </form>
+      <p class="privacy-note">Only approved read-only queries are used. Aadhaar, passwords, and private documents are never shown.</p>
+    </section>
+  </main>
+</body>
+</html>

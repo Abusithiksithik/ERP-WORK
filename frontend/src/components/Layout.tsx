@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { FaRobot } from 'react-icons/fa';
 import {
   FiHome, FiUsers, FiVideo, FiUser, FiLogOut, FiMenu, FiX, FiUserCheck,
   FiCreditCard, FiCalendar, FiAlertCircle, FiUserX, FiDollarSign, FiSettings,
@@ -8,7 +9,7 @@ import {
 } from 'react-icons/fi';
 
 const Layout: React.FC = () => {
-  const { user, logout } = useAuth();
+  const { user, logout, token } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(() => (typeof window === 'undefined' ? true : window.innerWidth > 768));
@@ -17,6 +18,36 @@ const Layout: React.FC = () => {
     if (window.innerWidth <= 768) setSidebarOpen(false);
   }, [location.pathname]);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatQuestion, setChatQuestion] = useState('');
+  const [chatBusy, setChatBusy] = useState(false);
+  const [chatMessages, setChatMessages] = useState<Array<{ role: 'user' | 'bot'; text: string }>>([
+    { role: 'bot', text: 'Hello! I am Nalam Academy Assistant. Ask me about students, courses, paid fees or pending fees.' },
+  ]);
+
+  const sendChatQuestion = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const question = chatQuestion.trim();
+    if (!question || chatBusy || !token) return;
+    setChatQuestion('');
+    setChatMessages(items => [...items, { role: 'user', text: question }]);
+    setChatBusy(true);
+    try {
+      const response = await fetch(`http://${window.location.hostname}:5110/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ question }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'Could not get an answer.');
+      setChatMessages(items => [...items, { role: 'bot', text: String(data.text || 'No answer available.') }]);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Chatbot is unavailable. Please check that its service is running.';
+      setChatMessages(items => [...items, { role: 'bot', text: message.includes('Failed to fetch') ? 'Nalam Chatbot service is not running or is not reachable on port 5110.' : message }]);
+    } finally {
+      setChatBusy(false);
+    }
+  };
   const settingsSubPaths = ['/courses', '/batches', '/payment-methods', '/admission-sources', '/senior-staff', '/reports', '/users'];
   const isOnSettingsRoute = settingsSubPaths.some(p => location.pathname.startsWith(p));
   const [settingsOpen, setSettingsOpen] = useState(isOnSettingsRoute);
@@ -290,6 +321,36 @@ const Layout: React.FC = () => {
         <main className="page-content">
           <Outlet />
         </main>
+      </div>
+
+      {/* ── Nalam Academy Assistant ─────────────────── */}
+      <div style={{ position: 'fixed', right: 24, bottom: 24, zIndex: 5000 }}>
+        {chatOpen && (
+          <section aria-label="Nalam Academy Assistant" style={{ width: 'min(390px, calc(100vw - 32px))', height: 'min(560px, calc(100vh - 110px))', marginBottom: 12, display: 'flex', flexDirection: 'column', overflow: 'hidden', borderRadius: 16, background: '#111c31', border: '1px solid rgba(139, 124, 255, .45)', boxShadow: '0 18px 55px rgba(0,0,0,.4)' }}>
+            <header style={{ padding: '14px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#202b45', color: '#fff' }}>
+              <div><div style={{ fontWeight: 700 }}>Nalam Academy Assistant</div><div style={{ fontSize: 11, opacity: .72 }}>Students · Courses · Fees</div></div>
+              <button type="button" onClick={() => setChatOpen(false)} aria-label="Close assistant" style={{ border: 0, background: 'transparent', color: '#fff', fontSize: 22, cursor: 'pointer' }}>×</button>
+            </header>
+            <div aria-live="polite" style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {chatMessages.map((message, index) => (
+                <div key={index} style={{ alignSelf: message.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '90%', padding: '10px 12px', borderRadius: 12, background: message.role === 'user' ? '#6555df' : '#26334d', color: '#f8fafc', fontSize: 13, lineHeight: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{message.text}</div>
+              ))}
+              {chatBusy && <div style={{ alignSelf: 'flex-start', color: '#aebbd0', fontSize: 12 }}>Checking Academy records...</div>}
+            </div>
+            <div style={{ padding: 10, borderTop: '1px solid rgba(255,255,255,.1)' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                {['Hi', "Today's date", 'Show all courses', 'Show students with pending fees'].map(q => <button key={q} type="button" onClick={() => setChatQuestion(q)} style={{ border: '1px solid #485675', borderRadius: 20, background: '#1c2941', color: '#dbe5f5', padding: '5px 8px', fontSize: 10, cursor: 'pointer' }}>{q}</button>)}
+              </div>
+              <form onSubmit={sendChatQuestion} style={{ display: 'flex', gap: 8 }}>
+                <input value={chatQuestion} onChange={event => setChatQuestion(event.target.value)} maxLength={300} placeholder="Ask about Academy details..." aria-label="Ask Nalam Academy" style={{ minWidth: 0, flex: 1, borderRadius: 9, border: '1px solid #485675', background: '#0d1729', color: '#fff', padding: '10px 11px', outline: 'none' }} />
+                <button type="submit" disabled={chatBusy || !chatQuestion.trim()} style={{ border: 0, borderRadius: 9, background: '#725cf3', color: '#fff', fontWeight: 700, padding: '0 14px', cursor: chatBusy ? 'wait' : 'pointer', opacity: chatBusy || !chatQuestion.trim() ? .6 : 1 }}>Send</button>
+              </form>
+            </div>
+          </section>
+        )}
+        <button type="button" onClick={() => setChatOpen(open => !open)} aria-label="Open Nalam Academy Assistant" title="Ask Nalam Academy" style={{ width: 58, height: 58, marginLeft: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', border: 'none', background: 'linear-gradient(135deg, #8068ff, #5944d6)', color: '#fff', boxShadow: '0 8px 25px rgba(91,68,214,.45)', cursor: 'pointer' }}>
+          <FaRobot size={27} />
+        </button>
       </div>
 
       {/* ── Logout Modal ─────────────────────────────── */}
